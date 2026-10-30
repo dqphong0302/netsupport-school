@@ -1,3 +1,19 @@
+## 2026-10-30 — Classroom UI artwork generated in grouped sheets
+
+Owner requested all assets from docs/33_UI_ASSETS.md, chose the product name
+Classroom, and asked to group generation to conserve daily imagegen quota.
+Created 11 grouped sheets (plus one layout correction) and retained 8 earlier
+individual images. Exported all 233 named assets: 218 icon masters and 15 other
+artworks, with Teacher/Student DPI variants, 8 ICOs, one ICNS and two 24-bit BMPs.
+Validated 1,015 output records, exact dimensions and ICO frames; no format errors
+or substantial artwork touching the crop edges. Inspected group and small-size
+previews. Atlas cells and large backgrounds are upscaled exports where the tool
+returned less resolution than requested; source pixel sizes are recorded.
+See design/README.md, design/asset-preview.html and imagegen/export-report.json
+under design/. No app source integration, build, signing or deployment occurred.
+Next step: map asset names into AppIcons and platform resource declarations when
+implementing the new UI, then verify actual DPI appearance in the paired build.
+
 ## 2026-10-12 — Screen recording dialog and context action
 
 Owner requested clearer separation of active recording and finished content,

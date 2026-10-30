@@ -24,3 +24,5 @@
 *.woff binary
 *.woff2 binary
 *.ttf binary
+*.icns binary
+*.bmp binary

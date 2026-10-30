@@ -99,3 +99,6 @@ __pycache__/
 
 # Private development updater transactions (plans/receipts contain session tokens)
 **/.classroom-update-*/
+
+# Imagegen sheets and cuts stay local (large, regenerable).
+/design/imagegen/
