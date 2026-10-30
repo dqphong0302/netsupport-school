@@ -18,8 +18,10 @@ Plan: docs/35_BATCH2_CLASS_PLAN.md.
 - Tests: Rust workspace passes (5 new hub tests); Flutter 174/174 pass
   (7 new widget tests). Fixed a disposed-controller crash in the group name
   dialog found by the tests.
-- Not verified: Windows Student build (Win32 lock-thread code edited but not
-  compiled here), a live Teacher + Student session, the tray items.
+- Windows: MinGW-w64 installed on the dev Mac; `cargo check --workspace
+  --all-targets --target x86_64-pc-windows-gnu` passes and release
+  Classroom.exe / ClassroomStudent.exe link. Not run on Windows.
+- Not verified: a live Teacher + Student session, the tray items.
 
 ## 2026-10-30 — Batch 1: Linux removed, v11-style Teacher shell
 
