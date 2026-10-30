@@ -1,0 +1,824 @@
+part of 'main.dart';
+
+/// Values the v11 shell derives once per build of the Console.
+class _ShellState {
+  _ShellState({
+    required this.rows,
+    required this.online,
+    required this.phase,
+    required this.idle,
+    required this.onlineSelected,
+    required this.canSwitch,
+    required this.sourceId,
+    required this.toolsEnabled,
+  });
+
+  final List<Map<String, dynamic>> rows;
+  final int online;
+  final Object phase;
+  final bool idle;
+  final Set<String> onlineSelected;
+  final bool canSwitch;
+  final Object? sourceId;
+  final bool toolsEnabled;
+
+  bool get sharing => phase == 'sharing';
+  bool get presenting =>
+      phase == 'sharing' || phase == 'starting' || phase == 'switching';
+}
+
+/// The NetSupport School v11 Control window layout (docs/34): menu bar,
+/// toolbar, group bar, mode bar, List view and status bar. All actions are
+/// the Console's existing ones.
+extension _ConsoleShell on _ConsoleState {
+  _ShellState shellState(List<Map<String, dynamic>> rows, int online) {
+    final phase = agent.state['phase'] ?? 'connecting';
+    return _ShellState(
+      rows: rows,
+      online: online,
+      phase: phase,
+      idle: phase == 'idle' && agent.connected && !agent.commandBusy,
+      onlineSelected: agent.students
+          .where((r) => r['online'] == true && selected.contains(r['id']))
+          .map((r) => r['id'] as String)
+          .toSet(),
+      canSwitch:
+          agent.connected &&
+          !agent.commandBusy &&
+          (phase == 'idle' || phase == 'sharing'),
+      sourceId: agent.state['source_id'],
+      toolsEnabled: !agent.commandBusy && toolRecipients.isNotEmpty,
+    );
+  }
+
+  Map<String, dynamic>? get singleSelectedOnline {
+    final picked = agent.students
+        .where((r) => r['online'] == true && selected.contains(r['id']))
+        .toList();
+    return picked.length == 1 ? picked.single : null;
+  }
+
+  /// v11 selection: click selects one, Ctrl/Cmd toggles, Shift extends from
+  /// the last clicked Student in display order.
+  void selectStudent(String id) {
+    final keys = HardwareKeyboard.instance;
+    rebuild(() {
+      if (keys.isShiftPressed && anchorId != null) {
+        final a = visibleOrder.indexOf(anchorId!);
+        final b = visibleOrder.indexOf(id);
+        if (a >= 0 && b >= 0) {
+          selected
+            ..clear()
+            ..addAll(visibleOrder.sublist(a < b ? a : b, (a < b ? b : a) + 1));
+          return;
+        }
+      }
+      if (keys.isControlPressed || keys.isMetaPressed) {
+        if (!selected.add(id)) selected.remove(id);
+      } else {
+        selected
+          ..clear()
+          ..add(id);
+      }
+      anchorId = id;
+    });
+  }
+
+  void setMode(ShellMode value) {
+    rebuild(() => mode = value);
+    agent.savePreferences({'shell_mode': value.name});
+  }
+
+  void setIconStyle(IconStyle value) {
+    rebuild(() => iconStyle = value);
+    agent.savePreferences({'icon_style': value.name});
+  }
+
+  void setMonitorView(String value) {
+    rebuild(() => view = value);
+    agent.savePreferences({'view': value});
+  }
+
+  void setSort(StudentSort value) {
+    rebuild(() => sortMode = value);
+    agent.savePreferences({'sort': value.id});
+  }
+
+  void toggleOffline() {
+    rebuild(() {
+      showOffline = !showOffline;
+      if (!showOffline) {
+        final onlineIds = agent.students
+            .where((r) => r['online'] == true)
+            .map((r) => r['id'])
+            .toSet();
+        selected.removeWhere((id) => !onlineIds.contains(id));
+      }
+    });
+    agent.savePreferences({'show_offline': showOffline});
+  }
+
+  void toggleGridAuto() {
+    rebuild(() => gridAuto = !gridAuto);
+    agent.savePreferences({'grid_auto': gridAuto, 'grid_size': gridSize});
+  }
+
+  Future<void> quit() async {
+    await agent.command('quit');
+    await windowManager.setPreventClose(false);
+    await windowManager.destroy();
+  }
+
+  List<ToolEntry> powerEntries(bool enabled, List<String> ops) => [
+    for (final op in ops)
+      op == '-'
+          ? const ToolEntry.divider()
+          : ToolEntry(
+              switch (op) {
+                'logout' => 'Đăng xuất người dùng…',
+                'reboot' => 'Khởi động lại…',
+                'shutdown' => 'Tắt máy…',
+                'lock' => 'Khóa màn hình…',
+                'unlock' => 'Mở khóa màn hình',
+                'clipboard_block' => 'Chặn clipboard (chế độ thi)',
+                _ => 'Cho phép clipboard',
+              },
+              icon: switch (op) {
+                'logout' => ShellAssets.menu('mi_logout'),
+                'reboot' => ShellAssets.menu('mi_reboot'),
+                'shutdown' => ShellAssets.menu('mi_power_off'),
+                'lock' => ShellAssets.toolbar('tb_lock'),
+                'unlock' => ShellAssets.toolbar('tb_unlock'),
+                _ => ShellAssets.menu('mi_clipboard'),
+              },
+              onPressed: enabled && (op != 'unlock' || lockedIds.isNotEmpty)
+                  ? () => powerAction(op)
+                  : null,
+            ),
+  ];
+
+  String get clipboardOp =>
+      clipboardBlockedIds.isNotEmpty ? 'clipboard_allow' : 'clipboard_block';
+
+  List<ToolEntry> showEntries(_ShellState s) => [
+    ToolEntry(
+      Vi.shareClass,
+      icon: ShellAssets.toolbar('tb_show'),
+      onPressed: s.idle && s.online > 0 ? shareClass : null,
+    ),
+    ToolEntry(
+      s.onlineSelected.isEmpty
+          ? Vi.shareSelected
+          : '${Vi.shareSelected} (${s.onlineSelected.length})',
+      onPressed: s.idle && s.onlineSelected.isNotEmpty
+          ? () => shareSelected(s.onlineSelected.toList())
+          : null,
+    ),
+    ToolEntry(
+      Vi.presentStudent,
+      onPressed:
+          s.canSwitch &&
+              (s.phase == 'idle' || s.sourceId != null) &&
+              s.onlineSelected.length == 1 &&
+              s.onlineSelected.single != s.sourceId
+          ? () => presentStudent(s.onlineSelected)
+          : null,
+    ),
+    if (s.sharing && s.sourceId != null)
+      ToolEntry(
+        Vi.backToTeacher,
+        onPressed: s.canSwitch ? () => agent.command('switch_source') : null,
+      ),
+    const ToolEntry.divider(),
+    ToolEntry(
+      Vi.stopSharing,
+      onPressed: agent.connected && s.presenting && !agent.commandBusy
+          ? () => agent.command('stop')
+          : null,
+    ),
+  ];
+
+  List<ToolButton?> shellTools(_ShellState s) {
+    final tools = (agent.state['tools'] as Map?) ?? const {};
+    final viewRow = singleSelectedOnline;
+    final collectActive = agent.fileJobs.any(
+      (j) =>
+          j['kind'] == 'collect' &&
+          (j['targets'] as List).any(
+            (t) => jobTargetActive(Map<String, dynamic>.from(t as Map)),
+          ),
+    );
+    final badgeIds = selected.isNotEmpty
+        ? selected.toList()
+        : agent.students.map((r) => '${r['id']}').toList();
+    return [
+      ToolButton(
+        id: 'show',
+        icon: ShellAssets.toolbar('tb_show'),
+        label: s.presenting ? 'Đang\nchiếu' : 'Chiếu\nmàn hình',
+        tooltip: 'Chiếu màn hình giảng viên hoặc học viên cho lớp',
+        active: s.presenting,
+        entries: showEntries(s),
+      ),
+      ToolButton(
+        id: 'view',
+        icon: ShellAssets.toolbar('tb_view_client'),
+        label: 'Xem\nmáy',
+        tooltip:
+            'Xem / điều khiển máy học viên đang chọn (nhấp đôi biểu tượng)',
+        onPressed: viewRow == null ? null : () => inspect(viewRow),
+      ),
+      null,
+      ToolButton(
+        id: 'file',
+        icon: ShellAssets.toolbar('tb_file_transfer'),
+        label: 'Gửi\ntệp',
+        tooltip: 'Gửi tệp tới học viên (hoặc kéo thả lên máy)',
+        onPressed: s.toolsEnabled ? sendClassFile : null,
+      ),
+      ToolButton(
+        id: 'collect',
+        icon: ShellAssets.toolbar('tb_send_collect'),
+        label: 'Thu\nbài',
+        tooltip: 'Thu tệp từ máy học viên',
+        active: collectActive,
+        entries: [
+          ToolEntry(
+            'Thu tệp…',
+            onPressed: s.toolsEnabled ? collectFiles : null,
+          ),
+          ToolEntry(
+            'Tiến độ thu tệp',
+            onPressed: agent.fileJobs.any((j) => j['kind'] == 'collect')
+                ? () => showCollectProgress(context, agent)
+                : null,
+          ),
+        ],
+      ),
+      null,
+      ToolButton(
+        id: 'lock',
+        icon: ShellAssets.toolbar('tb_lock'),
+        label: 'Khóa',
+        tooltip: 'Khóa màn hình, chuột và bàn phím học viên',
+        badge: lockedIds.length,
+        onPressed: s.toolsEnabled ? () => powerAction('lock') : null,
+      ),
+      ToolButton(
+        id: 'unlock',
+        icon: ShellAssets.toolbar('tb_unlock'),
+        label: 'Mở\nkhóa',
+        tooltip: 'Mở khóa màn hình học viên',
+        onPressed: s.toolsEnabled && lockedIds.isNotEmpty
+            ? () => powerAction('unlock')
+            : null,
+      ),
+      null,
+      ToolButton(
+        id: 'web',
+        icon: ShellAssets.toolbar('tb_web_access'),
+        label: 'Truy cập\nweb',
+        tooltip: 'Giới hạn Internet, website AI, mở website',
+        badge: restrictedStudents(agent).length,
+        entries: [
+          ToolEntry(
+            'Giới hạn Internet…',
+            icon: ShellAssets.toolbar('tb_web_access'),
+            onPressed: s.toolsEnabled ? internetAccess : null,
+          ),
+          ToolEntry(
+            'Website AI…',
+            checked: AiSitesState.of(tools).blocking,
+            onPressed: s.toolsEnabled
+                ? () => showAiSites(context, agent)
+                : null,
+          ),
+          ToolEntry(
+            'Ảnh minh chứng (${evidenceItems(tools).length})',
+            onPressed: evidenceItems(tools).isEmpty
+                ? null
+                : () => showEvidence(context, agent),
+          ),
+          const ToolEntry.divider(),
+          ToolEntry(
+            'Mở website…',
+            icon: ShellAssets.menu('mi_website'),
+            onPressed: s.toolsEnabled ? openWebsite : null,
+          ),
+        ],
+      ),
+      ToolButton(
+        id: 'apps',
+        icon: ShellAssets.toolbar('tb_app_access'),
+        label: 'Ứng\ndụng',
+        tooltip: 'Kiểm soát ứng dụng và VS Code',
+        badge:
+            appsBlockedStudents(agent).length +
+            vscodeBlockedStudents(agent).length,
+        entries: [
+          ToolEntry(
+            'Chặn ứng dụng…',
+            onPressed: s.toolsEnabled ? appControl : null,
+          ),
+          ToolEntry(
+            'Tiện ích VS Code…',
+            onPressed: s.toolsEnabled ? vscodeAccess : null,
+          ),
+        ],
+      ),
+      ToolButton(
+        id: 'manage',
+        icon: ShellAssets.toolbar('tb_manage'),
+        label: 'Quản lý\nmáy',
+        tooltip: 'Đăng xuất, khởi động lại, tắt máy, clipboard, phần cứng',
+        entries: [
+          ...powerEntries(s.toolsEnabled, [
+            'logout',
+            'reboot',
+            'shutdown',
+            '-',
+            clipboardOp,
+          ]),
+          const ToolEntry.divider(),
+          ToolEntry(
+            'Phần cứng (USB, Wi-Fi…)…',
+            onPressed: agent.connected && !agent.commandBusy
+                ? () {
+                    agent.pendingObserveFocus = 'hardware';
+                    agent.command('hardware_window');
+                  }
+                : null,
+          ),
+        ],
+      ),
+      null,
+      ToolButton(
+        id: 'communicate',
+        icon: ShellAssets.toolbar('tb_communicate'),
+        label: 'Liên\nlạc',
+        tooltip: 'Gửi tin nhắn và xem phản hồi của học viên',
+        badge: toolActivity.unread,
+        entries: [
+          ToolEntry(
+            'Gửi tin nhắn…',
+            icon: ShellAssets.menu('mi_message'),
+            onPressed: s.toolsEnabled ? sendClassMessage : null,
+          ),
+          ToolEntry(
+            toolActivity.unread == 0
+                ? 'Phản hồi của học viên'
+                : 'Phản hồi của học viên (${toolActivity.unread} mới)',
+            icon: ShellAssets.menu('mi_chat'),
+            onPressed: () => showRepliesDialog(context, toolActivity),
+          ),
+        ],
+      ),
+      ToolButton(
+        id: 'monitor',
+        icon: ShellAssets.toolbar('tb_recording'),
+        label: 'Giám\nsát',
+        tooltip: 'Theo dõi hoạt động, ghi màn hình, huy hiệu giám sát',
+        active: activityMonitoringOn,
+        badge: toolActivity.unreadDisconnects,
+        entries: [
+          ToolEntry(
+            'Theo dõi hoạt động',
+            checked: activityMonitoringOn,
+            onPressed: agent.commandBusy ? null : toggleActivityMonitoring,
+          ),
+          ToolEntry(
+            'Ghi màn hình…',
+            onPressed: agent.connected
+                ? () => showRecordings(context, agent, const [])
+                : null,
+          ),
+          ToolEntry(
+            'Huy hiệu giám sát…',
+            onPressed:
+                agent.connected &&
+                    !agent.commandBusy &&
+                    agent.students.isNotEmpty
+                ? () => showMonitoringBadge(context, agent, badgeIds)
+                : null,
+          ),
+          const ToolEntry.divider(),
+          ToolEntry(
+            toolActivity.disconnects.isEmpty
+                ? 'Cảnh báo mất kết nối'
+                : 'Cảnh báo mất kết nối (${toolActivity.disconnects.length})',
+            onPressed: () => showDisconnectsDialog(context, toolActivity),
+          ),
+        ],
+      ),
+      ToolButton(
+        id: 'launch',
+        icon: ShellAssets.toolbar('tb_quick_launch'),
+        label: 'Chạy\nứng dụng',
+        tooltip: 'Khởi chạy ứng dụng trên máy học viên',
+        onPressed: s.toolsEnabled ? launchApps : null,
+      ),
+      null,
+      ToolButton(
+        id: 'settings',
+        icon: ShellAssets.toolbar('tb_settings'),
+        label: 'Cài đặt',
+        tooltip: 'Cài đặt lớp học',
+        onPressed: s.idle ? settings : null,
+      ),
+    ];
+  }
+
+  List<ShellMenu> shellMenus(_ShellState s) {
+    final viewRow = singleSelectedOnline;
+    final onlineRows = s.rows.where((r) => r['online'] == true).toList();
+    return [
+      ShellMenu('Lớp học', [
+        ...showEntries(s),
+        const ToolEntry.divider(),
+        ToolEntry(
+          Vi.rescan,
+          onPressed: agent.connected && !agent.commandBusy
+              ? agent.rescan
+              : null,
+        ),
+        ToolEntry(
+          'Cài đặt lớp học…',
+          icon: ShellAssets.toolbar('tb_settings'),
+          onPressed: s.idle ? settings : null,
+        ),
+        if (Platform.isMacOS)
+          ToolEntry(
+            'Quyền macOS…',
+            onPressed: () => showMacPermissions(context, agent),
+          ),
+        ToolEntry(
+          selected.isEmpty
+              ? 'Thu thập chẩn đoán cả lớp…'
+              : 'Thu thập chẩn đoán máy đã chọn…',
+          onPressed: agent.connected
+              ? () => collectDiagnostics(context, agent, selected.toList())
+              : null,
+        ),
+        const ToolEntry.divider(),
+        ToolEntry('Thoát Classroom', onPressed: quit),
+      ]),
+      ShellMenu('Học viên', [
+        ToolEntry(
+          'Xem màn hình',
+          icon: ShellAssets.toolbar('tb_view_client'),
+          onPressed: viewRow == null ? null : () => inspect(viewRow),
+        ),
+        ToolEntry(
+          'Chụp màn hình',
+          icon: ShellAssets.menu('mi_screenshot'),
+          onPressed: viewRow == null ? null : () => screenshotStudent(viewRow),
+        ),
+        const ToolEntry.divider(),
+        ToolEntry(
+          Vi.selectAllOnline,
+          onPressed: onlineRows.isEmpty
+              ? null
+              : () => rebuild(
+                  () =>
+                      selected.addAll(onlineRows.map((r) => r['id'] as String)),
+                ),
+        ),
+        ToolEntry(
+          Vi.clearSelection,
+          onPressed: selected.isEmpty ? null : () => rebuild(selected.clear),
+        ),
+        const ToolEntry.divider(),
+        ToolEntry(
+          'Gửi tin nhắn…',
+          icon: ShellAssets.menu('mi_message'),
+          onPressed: s.toolsEnabled ? sendClassMessage : null,
+        ),
+        ToolEntry(
+          'Gửi tệp…',
+          icon: ShellAssets.toolbar('tb_file_transfer'),
+          onPressed: s.toolsEnabled ? sendClassFile : null,
+        ),
+        ToolEntry('Thu tệp…', onPressed: s.toolsEnabled ? collectFiles : null),
+        const ToolEntry.divider(),
+        ...powerEntries(s.toolsEnabled, ['lock', 'unlock']),
+        ToolEntry(
+          'Quản lý nguồn',
+          children: powerEntries(s.toolsEnabled, [
+            'logout',
+            'reboot',
+            'shutdown',
+          ]),
+        ),
+        const ToolEntry.divider(),
+        ToolEntry(
+          'Chạy ứng dụng…',
+          icon: ShellAssets.menu('mi_launch'),
+          onPressed: s.toolsEnabled ? launchApps : null,
+        ),
+        ToolEntry(
+          'Mở website…',
+          icon: ShellAssets.menu('mi_website'),
+          onPressed: s.toolsEnabled ? openWebsite : null,
+        ),
+      ]),
+      ShellMenu('Xem', [
+        for (final m in ShellMode.values)
+          ToolEntry(m.label, checked: m == mode, onPressed: () => setMode(m)),
+        const ToolEntry.divider(),
+        ToolEntry(
+          'Kiểu biểu tượng',
+          children: [
+            for (final st in IconStyle.values)
+              ToolEntry(
+                st.label,
+                checked: st == iconStyle,
+                onPressed: () => setIconStyle(st),
+              ),
+          ],
+        ),
+        ToolEntry(
+          'Kiểu giám sát',
+          children: [
+            for (final (id, label) in const [
+              ('grid', 'Lưới thumbnail'),
+              ('list', 'Danh sách'),
+              ('compact', 'Danh sách gọn'),
+            ])
+              ToolEntry(
+                label,
+                checked: view == id,
+                onPressed: () => setMonitorView(id),
+              ),
+          ],
+        ),
+        ToolEntry(
+          'Sắp xếp',
+          children: [
+            for (final m in StudentSort.values)
+              ToolEntry(
+                m.label,
+                checked: m == sortMode,
+                onPressed: () => setSort(m),
+              ),
+          ],
+        ),
+        const ToolEntry.divider(),
+        ToolEntry(
+          'Hiện máy offline',
+          checked: showOffline,
+          onPressed: toggleOffline,
+        ),
+        ToolEntry(
+          'Tự vừa cỡ thumbnail',
+          checked: gridAuto,
+          onPressed: toggleGridAuto,
+        ),
+      ]),
+      ShellMenu('Trợ giúp', [
+        ToolEntry(
+          'Giới thiệu Classroom',
+          icon: ShellAssets.menu('mi_help'),
+          onPressed: () => showAboutDialog(
+            context: context,
+            applicationName: 'Classroom',
+            applicationIcon: const AssetIcon(
+              'assets/brand/logo_mark.png',
+              size: 48,
+            ),
+          ),
+        ),
+      ]),
+    ];
+  }
+
+  StudentLook studentLook(Map<String, dynamic> r) {
+    final id = '${r['id']}';
+    final tools = (agent.state['tools'] as Map?) ?? const {};
+    final online = r['online'] == true;
+    final live = liveOf(r);
+    return StudentLook(
+      label: primaryLabel(r),
+      avatar: online ? 'student_online' : 'student_offline',
+      badges: [
+        if (lockedIds.contains(id)) 'badge_locked',
+        if (agent.state['source_id'] == id) 'badge_showing',
+        if (studentIsRecording(tools, id)) 'badge_recording',
+        if (restrictedStudents(agent).containsKey(id)) 'badge_web_blocked',
+        if (appsBlockedStudents(agent).contains(id)) 'badge_app_blocked',
+      ],
+      details: ['${r['ip']}', online ? 'Online' : 'Offline', liveText(live)],
+    );
+  }
+
+  /// One-line summary of what a Student is doing (Details style).
+  String liveText(Map? live) {
+    if (live == null) return '';
+    final url = live['url'];
+    if (url is String && url.isNotEmpty) return '${live['tab_title'] ?? url}';
+    final apps = live['apps'];
+    if (apps is List && apps.isNotEmpty && apps.first is Map) {
+      return lookAppUp('${(apps.first as Map)['app']}').name;
+    }
+    return '';
+  }
+
+  Widget shellBody(_ShellState s) {
+    visibleOrder = [for (final r in s.rows) '${r['id']}'];
+    Widget content;
+    if (s.rows.isEmpty) {
+      content = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Image.asset('assets/empty/empty_no_students.png', width: 240),
+            const SizedBox(height: 12),
+            Text(
+              agent.connected
+                  ? (query.isEmpty ? Vi.noStudents : Vi.noMatch)
+                  : Vi.connecting,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            const Text(Vi.waiting),
+          ],
+        ),
+      );
+    } else if (mode == ShellMode.normal) {
+      content = StudentIconView(
+        rows: s.rows,
+        style: iconStyle,
+        selected: selected,
+        look: studentLook,
+        onSelect: selectStudent,
+        onOpen: (r) {
+          if (r['online'] == true) inspect(r);
+        },
+        onMenu: collectMenu,
+        onClear: () => rebuild(selected.clear),
+        thumbnail: (r) => agent.images[r['id']] == null ? null : image(r),
+        detailHeaders: const ['Địa chỉ IP', 'Trạng thái', 'Đang dùng'],
+      );
+    } else {
+      content = Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: LayoutBuilder(
+          builder: (context, c) => view == 'grid'
+              ? GridView.builder(
+                  gridDelegate: gridLayout(c, s.rows.length),
+                  itemCount: s.rows.length,
+                  itemBuilder: (context, i) =>
+                      fileDrop(s.rows[i], card(s.rows[i])),
+                )
+              : ListView.separated(
+                  itemCount: s.rows.length,
+                  separatorBuilder: (_, i) => const SizedBox(height: 8),
+                  itemBuilder: (context, i) => fileDrop(
+                    s.rows[i],
+                    view == 'compact'
+                        ? compact(s.rows[i])
+                        : card(s.rows[i], list: true),
+                  ),
+                ),
+        ),
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ShellModeBar(mode: mode, onSelect: setMode),
+        Expanded(
+          child: ColoredBox(
+            color: mode == ShellMode.normal
+                ? Colors.white
+                : const Color(0xfff3f5f9),
+            child: content,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget shellSearch() => SizedBox(
+    width: 190,
+    height: 23,
+    child: TextField(
+      onChanged: (v) => rebuild(() => query = v),
+      style: const TextStyle(fontSize: 11.5),
+      decoration: const InputDecoration(
+        hintText: Vi.search,
+        isDense: true,
+        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        prefixIcon: Icon(Icons.search, size: 15),
+        prefixIconConstraints: BoxConstraints(minWidth: 26),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderSide: BorderSide.none),
+      ),
+    ),
+  );
+
+  Widget shellStatus(_ShellState s, String? sourceName) {
+    final status = !agent.connected
+        ? 'Mất kết nối với dịch vụ nền'
+        : agent.commandBusy
+        ? 'Đang xử lý…'
+        : switch (s.phase) {
+            'sharing' => '${Vi.presenting}: ${sourceName ?? 'Giảng viên'}',
+            'switching' => 'Đang đổi nguồn chiếu…',
+            'starting' => 'Đang bắt đầu…',
+            'stopping' => 'Đang kết thúc phiên chiếu…',
+            'idle' => 'Sẵn sàng',
+            _ => 'Đang kết nối…',
+          };
+    return ShellStatusBar(
+      segments: [
+        Text(
+          [status, ?agent.notice].join(' · '),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        Text(agent.connected ? 'Giảng viên ${agent.state['teacher_ip']}' : '—'),
+        Text('${s.online}/${agent.students.length} học viên kết nối'),
+        Text(
+          selected.isEmpty
+              ? 'Tất cả : ${agent.students.length}'
+              : 'Đã chọn : ${selected.length}',
+        ),
+      ],
+      trailing: [
+        if (mode == ShellMode.monitor && view == 'grid')
+          SizedBox(
+            width: 120,
+            height: 22,
+            child: Slider(
+              value: gridSize,
+              min: 180,
+              max: 480,
+              divisions: 15,
+              label: '${gridSize.round()} px',
+              semanticFormatterCallback: (v) =>
+                  'Kích thước ô ${v.round()} pixel',
+              onChanged: (value) => rebuild(() {
+                gridSize = value;
+                gridAuto = false;
+              }),
+              onChangeEnd: (_) => agent.savePreferences({
+                'grid_auto': gridAuto,
+                'grid_size': gridSize,
+              }),
+            ),
+          ),
+        if (mode == ShellMode.monitor) ...[
+          IconButton(
+            key: const ValueKey('grid-auto-toggle'),
+            tooltip: 'Tự động sắp xếp kích thước ô máy',
+            icon: const Icon(Icons.auto_awesome_mosaic_outlined, size: 16),
+            isSelected: gridAuto,
+            visualDensity: VisualDensity.compact,
+            onPressed: toggleGridAuto,
+          ),
+          ToggleButtons(
+            constraints: const BoxConstraints(minWidth: 26, minHeight: 20),
+            isSelected: [
+              for (final v in const ['grid', 'list', 'compact']) v == view,
+            ],
+            onPressed: (i) =>
+                setMonitorView(const ['grid', 'list', 'compact'][i]),
+            children: const [
+              Tooltip(
+                message: 'Dạng lưới',
+                child: Icon(Icons.grid_view, size: 14),
+              ),
+              Tooltip(
+                message: 'Dạng danh sách',
+                child: Icon(Icons.view_list_outlined, size: 15),
+              ),
+              Tooltip(
+                message: 'Danh sách gọn',
+                child: Icon(Icons.format_list_bulleted, size: 15),
+              ),
+            ],
+          ),
+        ],
+        IconButton(
+          key: const ValueKey('offline-visibility-toggle'),
+          tooltip: showOffline ? 'Ẩn máy offline' : 'Hiện máy offline',
+          icon: Icon(
+            showOffline
+                ? Icons.visibility_off_outlined
+                : Icons.visibility_outlined,
+            size: 16,
+          ),
+          isSelected: !showOffline,
+          visualDensity: VisualDensity.compact,
+          onPressed: toggleOffline,
+        ),
+        const SizedBox(width: 8),
+        ListenableBuilder(
+          listenable: agent,
+          builder: (_, _) => PerformanceToggle(agent: agent),
+        ),
+      ],
+    );
+  }
+}

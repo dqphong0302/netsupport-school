@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/shell.dart';
+
 class SwitchAgent extends Agent {
   SwitchAgent() : super([]);
   final commands = <(String, List<String>)>[];
@@ -79,33 +81,34 @@ void main() {
       agent.state['phase'] = 'sharing';
       agent.notifyListeners();
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Dừng chiếu'), findsOneWidget);
+      await openTool(tester, 'show');
+      expect(menuItemEnabled(tester, 'Dừng chiếu'), isTrue);
       expect(
-        find.byTooltip('Điều khiển & chiếu màn hình học viên'),
-        findsNothing,
+        menuItemEnabled(tester, 'Điều khiển & chiếu màn hình học viên'),
+        isFalse,
       );
+      await closeMenus(tester);
       agent.state['phase'] = 'idle';
       agent.notifyListeners();
       await tester.pumpAndSettle();
       windowCalls.clear();
-      // Context-menu target works without enabling checkbox selection.
+      // The context menu acts on the right-clicked Student.
       await tester.tap(find.text('Student B'), buttons: kSecondaryMouseButton);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Điều khiển & chiếu màn hình học viên'));
       await tester.pumpAndSettle();
       expect(agent.commands.last.$1, 'switch_source');
       expect(agent.commands.last.$2, ['B']);
-      await tester.tap(find.byTooltip('Chọn nhiều máy để thao tác'));
+      await tester.tap(find.text('Student A'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(Checkbox).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Điều khiển & chiếu màn hình học viên'));
-      await tester.pumpAndSettle();
+      await openTool(tester, 'show');
+      await tapMenuItem(tester, 'Điều khiển & chiếu màn hình học viên');
       expect(agent.commands.last.$1, 'switch_source');
       expect(agent.commands.last.$2, ['A']);
       agent.rejection =
           'Close Observe/Control windows before presenting a Student';
-      await tester.tap(find.byTooltip('Điều khiển & chiếu màn hình học viên'));
+      await openTool(tester, 'show');
+      await tester.tap(menuItem('Điều khiển & chiếu màn hình học viên'));
       await tester.pump();
       // Even an immediate authoritative state update cannot erase the feedback.
       agent.error = null;
@@ -115,58 +118,46 @@ void main() {
         find.textContaining('Không chiếu được màn hình học viên:'),
         findsOneWidget,
       );
+      await tester.pumpAndSettle();
       agent.rejection = null;
       agent.state.addAll({'phase': 'switching', 'next_source': 'A'});
       agent.notifyListeners();
       await tester.pumpAndSettle();
       expect(find.text('Đang đổi nguồn chiếu…'), findsOneWidget);
-      await tester.tap(find.byTooltip('Dừng chiếu'));
+      await openTool(tester, 'show');
+      await tapMenuItem(tester, 'Dừng chiếu');
       expect(agent.commands.last.$1, 'stop');
       agent.state.addAll({'phase': 'sharing', 'source_id': 'A'});
       agent.notifyListeners();
       await tester.pumpAndSettle();
       expect(find.text('Đang chiếu: Student A'), findsOneWidget);
       expect(windowCalls.where((c) => c == 'minimize'), isEmpty);
+      // The current source cannot be presented again.
+      await openTool(tester, 'show');
       expect(
-        tester
-            .widget<IconButton>(
-              find.byWidgetPredicate(
-                (w) =>
-                    w is IconButton &&
-                    w.tooltip == 'Điều khiển & chiếu màn hình học viên',
-              ),
-            )
-            .onPressed,
-        isNull,
+        menuItemEnabled(tester, 'Điều khiển & chiếu màn hình học viên'),
+        isFalse,
       );
-      await tester.tap(find.byType(Checkbox).first);
-      await tester.tap(find.byType(Checkbox).at(1));
+      await closeMenus(tester);
+      await tester.tap(find.text('Student B'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Điều khiển & chiếu màn hình học viên'));
+      await openTool(tester, 'show');
+      await tapMenuItem(tester, 'Điều khiển & chiếu màn hình học viên');
       expect(agent.commands.last.$1, 'switch_source');
       expect(agent.commands.last.$2, ['B']);
-      await tester.tap(find.byTooltip('Quay lại màn hình giảng viên'));
+      await openTool(tester, 'show');
+      await tapMenuItem(tester, 'Quay lại màn hình giảng viên');
       expect(agent.commands.last.$1, 'switch_source');
       expect(agent.commands.last.$2, isEmpty);
       (agent.state['students'] as List)[1]['online'] = false;
       agent.notifyListeners();
       await tester.pumpAndSettle();
+      await openTool(tester, 'show');
       expect(
-        find.byTooltip('Máy học viên đã chọn đang offline'),
-        findsOneWidget,
+        menuItemEnabled(tester, 'Điều khiển & chiếu màn hình học viên'),
+        isFalse,
       );
-      expect(
-        tester
-            .widget<IconButton>(
-              find.byWidgetPredicate(
-                (w) =>
-                    w is IconButton &&
-                    w.tooltip == 'Máy học viên đã chọn đang offline',
-              ),
-            )
-            .onPressed,
-        isNull,
-      );
+      await closeMenus(tester);
       await tester.binding.setSurfaceSize(const Size(740, 520));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

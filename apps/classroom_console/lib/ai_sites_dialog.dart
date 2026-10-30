@@ -311,13 +311,14 @@ class _AiSitesDialogState extends State<AiSitesDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: state.blocking
-                      ? const Color(0x14b83b40)
-                      : const Color(0xfff6f8fa),
+              // Material (not a coloured box) so the switch tile paints on it.
+              Material(
+                color: state.blocking
+                    ? const Color(0x14b83b40)
+                    : const Color(0xfff6f8fa),
+                shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
+                  side: BorderSide(
                     color: state.blocking
                         ? const Color(0x55b83b40)
                         : AppDialog.border,

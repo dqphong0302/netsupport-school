@@ -1,3 +1,26 @@
+## 2026-10-30 — Batch 1: Linux removed, v11-style Teacher shell
+
+Plan: docs/34_BATCH1_SHELL_PLAN.md.
+
+- Removed Linux crates, modules, cfg branches, Ubuntu scripts and docs. macOS
+  `cargo check`, `cargo test --workspace` and clippy pass (clippy warnings
+  465 → 450). Windows targets not re-checked: this Mac has no MinGW/clang-cl.
+- Teacher Console now uses the NetSupport School 11.20 Control window layout:
+  menu bar, labelled toolbar with dropdowns and ► overflow, group bar, mode bar
+  (Normal icons / Monitor thumbnails), status bar. Actions are the existing ones.
+  Selection follows Windows: press selects, Ctrl/Cmd toggles, Shift extends,
+  double-click opens View, empty-space click clears. Checkbox selection mode
+  and the four-tab ribbon are gone.
+- Flutter SDK upgraded to Dart 3.13.7 (owner approved); fixed two dialogs the
+  new framework rejects (ListTile on a coloured box). 167/167 Flutter tests
+  pass, analyze has one pre-existing info.
+- Built a debug macOS app and checked the shell visually; it had no bundled
+  Rust helper, so no live Students were shown. Not built with the signed
+  scripts, not run on Windows.
+
+Next: groups and classroom layout, Blank screen, Scan, Chat, Help requests,
+Student Register (plan Giai đoạn 4); Windows check of the Rust changes.
+
 ## 2026-10-30 — Classroom UI artwork generated in grouped sheets
 
 Owner requested all assets from docs/33_UI_ASSETS.md, chose the product name

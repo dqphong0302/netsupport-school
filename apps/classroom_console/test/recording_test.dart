@@ -392,9 +392,8 @@ void main() {
       };
     await tester.pumpWidget(ClassroomApp(agent: agent));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Chọn nhiều máy để thao tác'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(Checkbox).first);
+    // PC A is selected; the right-click still targets only PC B.
+    await tester.tap(find.text('PC A'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('PC B'), buttons: kSecondaryMouseButton);
     await tester.pumpAndSettle();

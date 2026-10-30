@@ -35,6 +35,15 @@ import 'app_access.dart';
 import 'remote_terminal.dart';
 import 'app_dialog.dart';
 import 'teacher_ribbon.dart';
+import 'shell/assets.dart';
+import 'shell/group_bar.dart';
+import 'shell/menu_bar.dart';
+import 'shell/mode_bar.dart';
+import 'shell/status_bar.dart';
+import 'shell/student_icons.dart';
+import 'shell/toolbar.dart';
+
+part 'console_shell.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -345,7 +354,16 @@ class _ConsoleState extends State<Console> with WindowListener {
   static const files = MethodChannel('classroom/files');
   String view = 'grid';
   String query = '';
-  bool selectionMode = false;
+  ShellMode mode = ShellMode.normal;
+  IconStyle iconStyle = IconStyle.large;
+  String? anchorId;
+  List<String> visibleOrder = const [];
+
+  /// `setState` for the shell extension in console_shell.dart.
+  void rebuild(VoidCallback fn) => setState(fn);
+
+  /// Commands go to the selected Students when there is a selection.
+  bool get selectionMode => selected.isNotEmpty;
   bool preparingFile = false;
   bool gridAuto = true;
   bool showOffline = true;
@@ -971,6 +989,8 @@ class _ConsoleState extends State<Console> with WindowListener {
       gridAuto = agent.preferences['grid_auto'] as bool? ?? true;
       showOffline = agent.preferences['show_offline'] as bool? ?? true;
       sortMode = StudentSort.fromId(agent.preferences['sort']);
+      mode = ShellMode.fromId(agent.preferences['shell_mode']);
+      iconStyle = IconStyle.fromId(agent.preferences['icon_style']);
       gridSize = (agent.preferences['grid_size'] as num? ?? 300)
           .toDouble()
           .clamp(180, 480);
@@ -1042,616 +1062,25 @@ class _ConsoleState extends State<Console> with WindowListener {
     // Missing Screen Recording is handled when the teacher presses Share: the
     // system dialog appears then, so no standing warning is shown here.
     final shownError = capturePermissionError ? null : agent.error;
-    final phase = agent.state['phase'] ?? 'connecting';
-    final idle = phase == 'idle' && agent.connected && !agent.commandBusy;
-    final onlineSelected = agent.students
-        .where((r) => r['online'] == true && selected.contains(r['id']))
-        .map((r) => r['id'] as String)
-        .toSet();
-    final canSwitch =
-        agent.connected &&
-        !agent.commandBusy &&
-        (phase == 'idle' || phase == 'sharing');
-    final sourceId = agent.state['source_id'];
-    var sourceName = 'Giảng viên';
+    final shell = shellState(rows, online);
+    String? sourceName;
     for (final row in agent.students) {
-      if (row['id'] == sourceId) {
+      if (row['id'] == shell.sourceId) {
         sourceName = row['name'] as String? ?? 'Student';
       }
     }
-    final canUseTools = toolRecipients.isNotEmpty;
     return Scaffold(
       body: Stack(
         children: [
           Column(
             children: [
-              Container(
-                height: 38,
-                color: const Color(0xff142735),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    const TIcon(
-                      Icons.school_outlined,
-                      color: Colors.white,
-                      size: 18,
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'Classroom',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (MediaQuery.sizeOf(context).width >= 900)
-                      const SizedBox(width: 10),
-                    if (MediaQuery.sizeOf(context).width >= 900)
-                      const Text(
-                        'Giảng viên',
-                        style: TextStyle(
-                          color: Color(0xffaabdc9),
-                          fontSize: 11,
-                        ),
-                      ),
-                    const Spacer(),
-                    Text(
-                      MediaQuery.sizeOf(context).width < 900
-                          ? '$online / ${agent.students.length} online'
-                          : '$online online / ${agent.students.length} máy',
-                      style: const TextStyle(
-                        color: Color(0xffc2d0d9),
-                        fontSize: 12,
-                      ),
-                    ),
-                    if (!agent.connected ||
-                        phase != 'idle' ||
-                        agent.commandBusy)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 14),
-                        child: Text(
-                          !agent.connected
-                              ? 'Đang kết nối…'
-                              : agent.commandBusy
-                              ? 'Đang xử lý…'
-                              : phase == 'sharing'
-                              ? 'Đang chiếu màn hình'
-                              : phase == 'switching'
-                              ? 'Đang đổi nguồn chiếu…'
-                              : phase == 'starting'
-                              ? 'Đang bắt đầu…'
-                              : 'Đang dừng…',
-                          style: const TextStyle(
-                            color: Color(0xff87d4dc),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(width: 10),
-                    if (Platform.isMacOS)
-                      IconButton(
-                        tooltip: 'Quyền macOS',
-                        onPressed: () => showMacPermissions(context, agent),
-                        icon: const TIcon(
-                          Icons.verified_user_outlined,
-                          size: 17,
-                          color: Colors.white70,
-                        ),
-                      ),
-                    SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        tooltip: 'Cài đặt lớp học',
-                        onPressed: idle ? settings : null,
-                        icon: TIcon(
-                          Icons.settings_outlined,
-                          size: 17,
-                          color: idle ? Colors.white70 : Colors.white24,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        tooltip: 'Thoát Classroom',
-                        onPressed: () async {
-                          await agent.command('quit');
-                          await windowManager.setPreventClose(false);
-                          await windowManager.destroy();
-                        },
-                        icon: const TIcon(
-                          Icons.power_settings_new,
-                          color: Colors.white70,
-                          size: 17,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                width: double.infinity,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(bottom: BorderSide(color: Color(0xffdfe5eb))),
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 7,
-                ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final canPresentSelected =
-                        agent.connected &&
-                        (phase == 'idle' ||
-                            (phase == 'sharing' && sourceId != null)) &&
-                        selected.length == 1;
-                    final bigIcon = const BoxConstraints(
-                      minWidth: 40,
-                      minHeight: 36,
-                    );
-                    final actions = Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (agent.connected && phase == 'idle')
-                          IconButton.filled(
-                            tooltip: Vi.shareClass,
-                            constraints: bigIcon,
-                            onPressed: idle && online > 0 ? shareClass : null,
-                            icon: const Icon(Icons.cast, size: 22),
-                          ),
-                        if (agent.connected &&
-                            (phase == 'sharing' ||
-                                phase == 'starting' ||
-                                phase == 'switching'))
-                          IconButton.filled(
-                            tooltip: Vi.stopSharing,
-                            constraints: bigIcon,
-                            style: IconButton.styleFrom(
-                              backgroundColor: const Color(0xffb83b40),
-                              foregroundColor: Colors.white,
-                            ),
-                            onPressed: agent.commandBusy
-                                ? null
-                                : () => agent.command('stop'),
-                            icon: const Icon(Icons.stop, size: 22),
-                          ),
-                        if (phase == 'sharing')
-                          Padding(
-                            padding: const EdgeInsets.only(left: 8),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 180),
-                              child: Text(
-                                '${Vi.presenting}: $sourceName',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xff1f7a4d),
-                                ),
-                              ),
-                            ),
-                          ),
-                        if (agent.connected && phase == 'stopping')
-                          const Text(
-                            'Đang kết thúc phiên chiếu…',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.blueGrey,
-                            ),
-                          ),
-                        if (phase == 'sharing' && sourceId != null)
-                          IconButton.outlined(
-                            tooltip: Vi.backToTeacher,
-                            constraints: bigIcon,
-                            onPressed: canSwitch
-                                ? () => agent.command('switch_source')
-                                : null,
-                            icon: const TIcon(Icons.screen_share_outlined),
-                          ),
-                        if (agent.connected &&
-                            phase == 'idle' &&
-                            selected.isNotEmpty)
-                          IconButton.outlined(
-                            tooltip:
-                                '${Vi.shareSelected} (${onlineSelected.length})',
-                            constraints: bigIcon,
-                            onPressed: idle && onlineSelected.isNotEmpty
-                                ? () => shareSelected(onlineSelected.toList())
-                                : null,
-                            icon: Badge(
-                              label: Text('${onlineSelected.length}'),
-                              child: const TIcon(Icons.screen_share_outlined),
-                            ),
-                          ),
-                        if (canPresentSelected)
-                          IconButton.outlined(
-                            tooltip: onlineSelected.isEmpty
-                                ? 'Máy học viên đã chọn đang offline'
-                                : Vi.presentStudent,
-                            constraints: bigIcon,
-                            onPressed:
-                                canSwitch &&
-                                    onlineSelected.length == 1 &&
-                                    onlineSelected.single != sourceId
-                                ? () => presentStudent(onlineSelected)
-                                : null,
-                            icon: const TIcon(Icons.present_to_all),
-                          ),
-                      ].expand((w) => [w, const SizedBox(width: 6)]).toList(),
-                    );
-                    final toolsEnabled = !agent.commandBusy && canUseTools;
-                    final collectActive = agent.fileJobs.any(
-                      (j) =>
-                          j['kind'] == 'collect' &&
-                          (j['targets'] as List).any(
-                            (t) => jobTargetActive(
-                              Map<String, dynamic>.from(t as Map),
-                            ),
-                          ),
-                    );
-                    final badgeIds = selectionMode && selected.isNotEmpty
-                        ? selected.toList()
-                        : agent.students.map((r) => '${r['id']}').toList();
-                    final ribbonTabs = <RibbonTab>[
-                      RibbonTab('Kiểm soát lớp', Icons.shield_outlined, [
-                        RibbonItem(
-                          icon: Icons.language,
-                          label: 'Mở website',
-                          tooltip: 'Mở một trang web trên máy học viên',
-                          onPressed: toolsEnabled ? openWebsite : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.rocket_launch_outlined,
-                          label: 'Chạy ứng dụng',
-                          tooltip: 'Khởi chạy ứng dụng trên máy học viên',
-                          onPressed: toolsEnabled ? launchApps : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.public_off_outlined,
-                          label: 'Internet',
-                          tooltip: 'Giới hạn truy cập Internet',
-                          badge: restrictedStudents(agent).length,
-                          onPressed: toolsEnabled ? internetAccess : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.smart_toy_outlined,
-                          label: 'Website AI',
-                          tooltip:
-                              'Danh sách website AI/chatbot và nút chặn tất cả',
-                          active: AiSitesState.of(
-                            (agent.state['tools'] as Map?) ?? const {},
-                          ).blocking,
-                          badge: evidenceItems(
-                            (agent.state['tools'] as Map?) ?? const {},
-                          ).length,
-                          badgeColor: const Color(0xffc2410c),
-                          onPressed: toolsEnabled
-                              ? () => showAiSites(context, agent)
-                              : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.block_outlined,
-                          label: 'Chặn ứng dụng',
-                          tooltip: 'Kiểm soát ứng dụng được phép chạy',
-                          badge: appsBlockedStudents(agent).length,
-                          onPressed: toolsEnabled ? appControl : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.extension_outlined,
-                          label: 'VS Code',
-                          tooltip: 'Kiểm soát tiện ích mở rộng của VS Code',
-                          badge: vscodeBlockedStudents(agent).length,
-                          onPressed: toolsEnabled ? vscodeAccess : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.power_settings_new,
-                          label: 'Khóa / Tắt máy',
-                          tooltip:
-                              'Khóa màn hình, đăng xuất, khởi động lại hoặc tắt máy',
-                          badge: lockedIds.length + clipboardBlockedIds.length,
-                          menu: () => powerMenuItems(
-                            anyLocked: lockedIds.isNotEmpty,
-                            anyClipboardBlocked: clipboardBlockedIds.isNotEmpty,
-                          ),
-                          onMenu: toolsEnabled ? powerAction : null,
-                        ),
-                      ]),
-                      RibbonTab('Tin nhắn & tệp', Icons.folder_shared_outlined, [
-                        RibbonItem(
-                          icon: Icons.download_for_offline_outlined,
-                          label: 'Thu bài / tệp',
-                          tooltip: 'Thu tệp từ máy học viên',
-                          dot: collectActive,
-                          menu: () => [
-                            const PopupMenuItem(
-                              value: 'new',
-                              child: Text('Thu tệp…'),
-                            ),
-                            PopupMenuItem(
-                              value: 'progress',
-                              enabled: agent.fileJobs.any(
-                                (j) => j['kind'] == 'collect',
-                              ),
-                              child: const Text('Tiến độ thu tệp'),
-                            ),
-                          ],
-                          onMenu: toolsEnabled
-                              ? (action) {
-                                  if (action == 'new') {
-                                    collectFiles();
-                                  } else {
-                                    showCollectProgress(context, agent);
-                                  }
-                                }
-                              : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.attach_file,
-                          label: 'Gửi tệp',
-                          tooltip:
-                              'Gửi tệp tới học viên (hoặc kéo thả lên thẻ máy)',
-                          onPressed: toolsEnabled ? sendClassFile : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.chat_outlined,
-                          label: 'Gửi tin nhắn',
-                          tooltip: 'Gửi tin nhắn tới học viên',
-                          onPressed: toolsEnabled ? sendClassMessage : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.forum_outlined,
-                          label: 'Phản hồi',
-                          tooltip: toolActivity.unread == 0
-                              ? 'Phản hồi từ học viên'
-                              : '${toolActivity.unread} phản hồi mới',
-                          badge: toolActivity.unread,
-                          onPressed: () =>
-                              showRepliesDialog(context, toolActivity),
-                        ),
-                      ]),
-                      RibbonTab('Giám sát', Icons.visibility_outlined, [
-                        RibbonItem(
-                          icon: Icons.visibility_outlined,
-                          label: 'Theo dõi hoạt động',
-                          tooltip: activityMonitoringOn
-                              ? 'Đang bật: học viên thu thập cửa sổ, tab trình duyệt và tệp tải về. Bấm để tắt.'
-                              : 'Đang tắt. Bấm để bật theo dõi hoạt động cho cả lớp.',
-                          active: activityMonitoringOn,
-                          onPressed: !agent.commandBusy
-                              ? toggleActivityMonitoring
-                              : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.badge_outlined,
-                          label: 'Huy hiệu giám sát',
-                          tooltip:
-                              'Bật/tắt huy hiệu "đang được giám sát" trên máy học viên',
-                          onPressed:
-                              agent.connected &&
-                                  !agent.commandBusy &&
-                                  agent.students.isNotEmpty
-                              ? () => showMonitoringBadge(
-                                  context,
-                                  agent,
-                                  badgeIds,
-                                )
-                              : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.video_camera_back_outlined,
-                          label: 'Ghi màn hình',
-                          tooltip:
-                              'Quản lý các phiên ghi màn hình. Muốn ghi một máy: nhấp chuột phải vào máy đó.',
-                          onPressed: agent.connected
-                              ? () => showRecordings(context, agent, const [])
-                              : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.link_off,
-                          label: 'Mất kết nối',
-                          tooltip: toolActivity.disconnects.isEmpty
-                              ? 'Cảnh báo mất kết nối'
-                              : '${toolActivity.disconnects.length} cảnh báo mất kết nối',
-                          badge: toolActivity.unreadDisconnects,
-                          badgeColor: const Color(0xffb83b40),
-                          onPressed: () =>
-                              showDisconnectsDialog(context, toolActivity),
-                        ),
-                      ]),
-                      RibbonTab('Hệ thống', Icons.tune, [
-                        RibbonItem(
-                          icon: Icons.usb_outlined,
-                          label: 'Phần cứng',
-                          tooltip:
-                              'Điều khiển phần cứng (USB, Wi-Fi, Bluetooth…) cả phòng máy',
-                          onPressed: agent.connected && !agent.commandBusy
-                              ? () {
-                                  agent.pendingObserveFocus = 'hardware';
-                                  agent.command('hardware_window');
-                                }
-                              : null,
-                        ),
-                        RibbonItem(
-                          icon: Icons.bug_report_outlined,
-                          label: 'Chẩn đoán',
-                          tooltip: selected.isEmpty
-                              ? 'Thu thập chẩn đoán cả lớp'
-                              : 'Thu thập chẩn đoán các máy đã chọn',
-                          onPressed: agent.connected
-                              ? () => collectDiagnostics(
-                                  context,
-                                  agent,
-                                  selected.toList(),
-                                )
-                              : null,
-                        ),
-                      ]),
-                    ];
-                    final rosterTools = Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        SizedBox(
-                          width: constraints.maxWidth < 900 ? 170 : 220,
-                          height: 32,
-                          child: TextField(
-                            onChanged: (v) => setState(() => query = v),
-                            style: const TextStyle(fontSize: 12),
-                            decoration: InputDecoration(
-                              hintText: Vi.search,
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              prefixIcon: const TIcon(Icons.search, size: 17),
-                              prefixIconConstraints: const BoxConstraints(
-                                minWidth: 32,
-                              ),
-                              filled: true,
-                              fillColor: const Color(0xfff3f5f9),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(6),
-                                borderSide: BorderSide.none,
-                              ),
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          tooltip: Vi.rescan,
-                          onPressed: agent.connected && !agent.commandBusy
-                              ? agent.rescan
-                              : null,
-                          icon: const TIcon(Icons.refresh, size: 18),
-                        ),
-                        Tooltip(
-                          message: selectionMode
-                              ? Vi.donePicking
-                              : Vi.pickMachinesTip,
-                          child: selectionMode
-                              ? FilledButton.tonalIcon(
-                                  style: toolbarButton(),
-                                  onPressed: () => setState(() {
-                                    selectionMode = false;
-                                    selected.clear();
-                                  }),
-                                  icon: const TIcon(Icons.check, size: 16),
-                                  label: Text(
-                                    selected.isEmpty
-                                        ? Vi.donePicking
-                                        : '${Vi.donePicking} (${selected.length})',
-                                  ),
-                                )
-                              : OutlinedButton.icon(
-                                  style: toolbarButton(),
-                                  onPressed: () =>
-                                      setState(() => selectionMode = true),
-                                  icon: const TIcon(Icons.checklist, size: 16),
-                                  label: const Text(Vi.pickMachines),
-                                ),
-                        ),
-                        if (selectionMode) ...[
-                          TextButton(
-                            onPressed: rows.any((r) => r['online'] == true)
-                                ? () => setState(
-                                    () => selected.addAll(
-                                      rows
-                                          .where((r) => r['online'] == true)
-                                          .map((r) => r['id'] as String),
-                                    ),
-                                  )
-                                : null,
-                            child: const Text(Vi.selectAllOnline),
-                          ),
-                          TextButton(
-                            onPressed: selected.isNotEmpty
-                                ? () => setState(selected.clear)
-                                : null,
-                            child: const Text(Vi.clearSelection),
-                          ),
-                        ],
-                        PopupMenuButton<StudentSort>(
-                          key: const ValueKey('student-sort-menu'),
-                          tooltip: 'Sắp xếp: ${sortMode.label}',
-                          initialValue: sortMode,
-                          icon: TIcon(
-                            sortMode == StudentSort.nameDesc ||
-                                    sortMode == StudentSort.ipDesc
-                                ? Icons.arrow_downward
-                                : Icons.sort,
-                            size: 18,
-                          ),
-                          onSelected: (value) {
-                            setState(() => sortMode = value);
-                            agent.savePreferences({'sort': value.id});
-                          },
-                          itemBuilder: (_) => [
-                            for (final mode in StudentSort.values)
-                              CheckedPopupMenuItem(
-                                value: mode,
-                                checked: mode == sortMode,
-                                child: Text(mode.label),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(width: 4),
-                        ToggleButtons(
-                          borderRadius: BorderRadius.circular(6),
-                          constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 30,
-                          ),
-                          isSelected: [
-                            'grid',
-                            'list',
-                            'compact',
-                          ].map((v) => v == view).toList(),
-                          onPressed: (i) {
-                            setState(
-                              () => view = ['grid', 'list', 'compact'][i],
-                            );
-                            agent.savePreferences({'view': view});
-                          },
-                          children: const [
-                            Tooltip(
-                              message: 'Dạng lưới',
-                              child: TIcon(Icons.grid_view, size: 16),
-                            ),
-                            Tooltip(
-                              message: 'Dạng danh sách',
-                              child: TIcon(Icons.view_list_outlined, size: 17),
-                            ),
-                            Tooltip(
-                              message: 'Danh sách gọn',
-                              child: TIcon(
-                                Icons.format_list_bulleted,
-                                size: 17,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    );
-                    if (!agent.connected) return rosterTools;
-                    return TeacherRibbon(
-                      tabs: ribbonTabs,
-                      index: ribbonTab,
-                      onTab: (i) => setState(() => ribbonTab = i),
-                      leading: actions,
-                      trailing: rosterTools,
-                    );
-                  },
-                ),
+              ShellMenuBar(menus: shellMenus(shell)),
+              ShellToolbar(items: shellTools(shell)),
+              ShellGroupBar(
+                groups: [ShellGroup('all', 'Tất cả', agent.students.length)],
+                current: 'all',
+                onSelect: (_) {},
+                trailing: shellSearch(),
               ),
               if (shownError != null)
                 MaterialBanner(
@@ -1669,188 +1098,8 @@ class _ConsoleState extends State<Console> with WindowListener {
                     ),
                   ],
                 ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: rows.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            TIcon(
-                              Icons.devices_outlined,
-                              size: 64,
-                              color: Colors.blueGrey.shade300,
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              agent.connected
-                                  ? (query.isEmpty ? Vi.noStudents : Vi.noMatch)
-                                  : Vi.connecting,
-                              style: const TextStyle(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            const Text(Vi.waiting),
-                          ],
-                        ),
-                      )
-                    : Padding(
-                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-                        child: LayoutBuilder(
-                          builder: (context, c) => view == 'grid'
-                              ? GridView.builder(
-                                  gridDelegate: gridLayout(c, rows.length),
-                                  itemCount: rows.length,
-                                  itemBuilder: (context, i) =>
-                                      fileDrop(rows[i], card(rows[i])),
-                                )
-                              : ListView.separated(
-                                  itemCount: rows.length,
-                                  separatorBuilder: (_, i) =>
-                                      const SizedBox(height: 8),
-                                  itemBuilder: (context, i) => fileDrop(
-                                    rows[i],
-                                    view == 'compact'
-                                        ? compact(rows[i])
-                                        : card(rows[i], list: true),
-                                  ),
-                                ),
-                        ),
-                      ),
-              ),
-              Container(
-                color: Colors.white,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 2,
-                ),
-                child: Row(
-                  children: [
-                    TIcon(
-                      agent.connected ? Icons.link : Icons.link_off,
-                      size: 16,
-                      color: Colors.blueGrey,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        [
-                          agent.connected
-                              ? 'Giảng viên ${agent.state['teacher_ip']}'
-                              : 'Mất kết nối với dịch vụ nền',
-                          ?agent.notice,
-                        ].join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                    if (view == 'grid') ...[
-                      const TIcon(
-                        Icons.photo_size_select_large,
-                        size: 15,
-                        color: Colors.blueGrey,
-                      ),
-                      SizedBox(
-                        width: MediaQuery.sizeOf(context).width < 900
-                            ? 90
-                            : 160,
-                        height: 26,
-                        child: Slider(
-                          value: gridSize,
-                          min: 180,
-                          max: 480,
-                          divisions: 15,
-                          label: '${gridSize.round()} px',
-                          semanticFormatterCallback: (v) =>
-                              'Kích thước ô ${v.round()} pixel',
-                          onChanged: (value) => setState(() {
-                            gridSize = value;
-                            gridAuto = false;
-                          }),
-                          onChangeEnd: (_) => agent.savePreferences({
-                            'grid_auto': gridAuto,
-                            'grid_size': gridSize,
-                          }),
-                        ),
-                      ),
-                      IconButton(
-                        key: const ValueKey('grid-auto-toggle'),
-                        tooltip: 'Tự động sắp xếp kích thước ô máy',
-                        icon: const TIcon(
-                          Icons.auto_awesome_mosaic_outlined,
-                          size: 18,
-                        ),
-                        isSelected: gridAuto,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () {
-                          setState(() => gridAuto = !gridAuto);
-                          agent.savePreferences({
-                            'grid_auto': gridAuto,
-                            'grid_size': gridSize,
-                          });
-                        },
-                      ),
-                    ],
-                    const SizedBox(width: 4),
-                    IconButton(
-                      key: const ValueKey('offline-visibility-toggle'),
-                      tooltip: showOffline
-                          ? 'Ẩn máy offline'
-                          : 'Hiện máy offline',
-                      icon: TIcon(
-                        showOffline
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        size: 18,
-                      ),
-                      isSelected: !showOffline,
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        setState(() {
-                          showOffline = !showOffline;
-                          if (!showOffline) {
-                            final onlineIds = agent.students
-                                .where((r) => r['online'] == true)
-                                .map((r) => r['id'])
-                                .toSet();
-                            selected.removeWhere(
-                              (id) => !onlineIds.contains(id),
-                            );
-                          }
-                        });
-                        agent.savePreferences({'show_offline': showOffline});
-                      },
-                    ),
-                    const SizedBox(width: 16),
-                    ListenableBuilder(
-                      listenable: agent,
-                      builder: (_, _) => PerformanceToggle(agent: agent),
-                    ),
-                    const SizedBox(width: 16),
-                    TIcon(
-                      Icons.computer_outlined,
-                      size: 15,
-                      color: online > 0
-                          ? const Color(0xff1f7a4d)
-                          : Colors.blueGrey,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '$online/${agent.students.length} kết nối',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: online > 0
-                            ? const Color(0xff1f7a4d)
-                            : Colors.blueGrey,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              Expanded(child: shellBody(shell)),
+              shellStatus(shell, sourceName),
             ],
           ),
           Positioned(
@@ -1944,17 +1193,7 @@ class _ConsoleState extends State<Console> with WindowListener {
   String primaryLabel(Map<String, dynamic> r) =>
       labelMode == 'ip' ? '${r['ip']}' : '${r['name']}';
 
-  void click(Map<String, dynamic> r) {
-    final id = r['id'] as String;
-    if (selectionMode) {
-      toggle(id);
-    } else if (pref<String>('ui_click', 'observe') == 'select') {
-      setState(() => selectionMode = true);
-      toggle(id);
-    } else {
-      inspect(r);
-    }
-  }
+  void click(Map<String, dynamic> r) => selectStudent(r['id'] as String);
 
   String status(Map<String, dynamic> r) {
     if (r['online'] != true) {
@@ -2155,76 +1394,74 @@ class _ConsoleState extends State<Console> with WindowListener {
 
   Widget compact(Map<String, dynamic> r) {
     final id = r['id'] as String;
-    return Material(
-      color: selected.contains(id)
-          ? const Color(0xffe1f0f2)
-          : aiHit(r)
-          ? const Color(0xfffff1e6)
-          : r['online'] == true
-          ? Colors.white
-          : offlineSurface,
-      borderRadius: aiHit(r) ? null : BorderRadius.circular(6),
-      shape: aiHit(r)
-          ? RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
-              side: const BorderSide(color: Color(0x88c2410c)),
-            )
-          : null,
-      child: InkWell(
-        onTap: () => click(r),
-        onSecondaryTapDown: (d) => collectMenu(r, d.globalPosition),
-        borderRadius: BorderRadius.circular(6),
-        child: SizedBox(
-          height: 48,
-          child: Row(
-            children: [
-              if (selectionMode)
-                Checkbox(
-                  value: selected.contains(id),
-                  onChanged: (_) => toggle(id),
-                ),
-              if (!selectionMode) const SizedBox(width: 14),
-              recordingIndicator(r),
-              connectionDot(r),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 3,
-                child: Text(
-                  primaryLabel(r),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
-              if (liveOf(r) case final live?)
+    return SelectOnPress(
+      onSelect: () => click(r),
+      child: Material(
+        color: selected.contains(id)
+            ? const Color(0xffe1f0f2)
+            : aiHit(r)
+            ? const Color(0xfffff1e6)
+            : r['online'] == true
+            ? Colors.white
+            : offlineSurface,
+        borderRadius: aiHit(r) ? null : BorderRadius.circular(6),
+        shape: aiHit(r)
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(6),
+                side: const BorderSide(color: Color(0x88c2410c)),
+              )
+            : null,
+        child: InkWell(
+          onDoubleTap: () => inspect(r),
+          onSecondaryTapDown: (d) => collectMenu(r, d.globalPosition),
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                const SizedBox(width: 14),
+                recordingIndicator(r),
+                connectionDot(r),
+                const SizedBox(width: 12),
                 Expanded(
-                  flex: 4,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: LiveActivity(
-                      summary: live,
-                      layout: LiveLayout.compact,
+                  flex: 3,
+                  child: Text(
+                    primaryLabel(r),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (liveOf(r) case final live?)
+                  Expanded(
+                    flex: 4,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: LiveActivity(
+                        summary: live,
+                        layout: LiveLayout.compact,
+                      ),
                     ),
                   ),
-                ),
-              if (mediaHealthLabel(r).isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: Text(
-                    mediaHealthLabel(r),
-                    style: const TextStyle(fontSize: 11),
+                if (mediaHealthLabel(r).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Text(
+                      mediaHealthLabel(r),
+                      style: const TextStyle(fontSize: 11),
+                    ),
                   ),
-                ),
-              if (labelMode == 'both')
-                SizedBox(
-                  width: 145,
-                  child: Text(
-                    '${r['ip']}',
-                    style: const TextStyle(color: Colors.blueGrey),
+                if (labelMode == 'both')
+                  SizedBox(
+                    width: 145,
+                    child: Text(
+                      '${r['ip']}',
+                      style: const TextStyle(color: Colors.blueGrey),
+                    ),
                   ),
-                ),
-              moreButton(r),
-            ],
+                moreButton(r),
+              ],
+            ),
           ),
         ),
       ),
@@ -2313,18 +1550,6 @@ class _ConsoleState extends State<Console> with WindowListener {
     final chosen = selectionMode && selected.contains(id);
     final title = Row(
       children: [
-        if (selectionMode)
-          Checkbox(
-            visualDensity: VisualDensity.compact,
-            value: chosen,
-            onChanged: (v) => setState(() {
-              if (v == true) {
-                selected.add(id);
-              } else {
-                selected.remove(id);
-              }
-            }),
-          ),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2370,118 +1595,121 @@ class _ConsoleState extends State<Console> with WindowListener {
         connectionDot(r),
       ],
     );
-    return Card(
-      color: aiHit(r)
-          ? const Color(0xfffff7f0)
-          : r['online'] == true
-          ? null
-          : offlineSurface,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: chosen
-              ? const Color(0xff156b79)
-              : aiHit(r)
-              ? const Color(0xffc2410c)
-              : const Color(0xffdfe5eb),
-          width: chosen || aiHit(r) ? 2 : 1,
+    return SelectOnPress(
+      onSelect: () => click(r),
+      child: Card(
+        color: aiHit(r)
+            ? const Color(0xfffff7f0)
+            : r['online'] == true
+            ? null
+            : offlineSurface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: chosen
+                ? const Color(0xff156b79)
+                : aiHit(r)
+                ? const Color(0xffc2410c)
+                : const Color(0xffdfe5eb),
+            width: chosen || aiHit(r) ? 2 : 1,
+          ),
         ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => click(r),
-        onSecondaryTapDown: (d) => collectMenu(r, d.globalPosition),
-        child: list
-            ? Row(
-                children: [
-                  // Thumbnail bleeds to the card's top/left/bottom edges; the
-                  // card's own clip rounds the corners.
-                  SizedBox(width: 176, child: image(r, flat: true)),
-                  const SizedBox(width: 14),
-                  if (liveOf(r) case final live?) ...[
-                    SizedBox(width: 230, child: title),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 12),
-                        child: LiveActivity(
-                          summary: live,
-                          layout: LiveLayout.list,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onDoubleTap: () => inspect(r),
+          onSecondaryTapDown: (d) => collectMenu(r, d.globalPosition),
+          child: list
+              ? Row(
+                  children: [
+                    // Thumbnail bleeds to the card's top/left/bottom edges; the
+                    // card's own clip rounds the corners.
+                    SizedBox(width: 176, child: image(r, flat: true)),
+                    const SizedBox(width: 14),
+                    if (liveOf(r) case final live?) ...[
+                      SizedBox(width: 230, child: title),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: LiveActivity(
+                            summary: live,
+                            layout: LiveLayout.list,
+                          ),
                         ),
                       ),
-                    ),
-                  ] else
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 12),
-                        child: title,
+                    ] else
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: title,
+                        ),
                       ),
-                    ),
-                ],
-              )
-            : Stack(
-                fit: StackFit.expand,
-                children: [
-                  image(r, flushTop: true, crop: true),
-                  if (mediaNumbersLabel(r).isNotEmpty)
-                    Positioned(
-                      top: 6,
-                      right: 6,
-                      child: Tooltip(
-                        message:
-                            'Tốc độ khung hình hiển thị và tốc độ nhận tín hiệu',
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: const Color(0xcc1b2a36),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
+                  ],
+                )
+              : Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    image(r, flushTop: true, crop: true),
+                    if (mediaNumbersLabel(r).isNotEmpty)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Tooltip(
+                          message:
+                              'Tốc độ khung hình hiển thị và tốc độ nhận tín hiệu',
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: const Color(0xcc1b2a36),
+                              borderRadius: BorderRadius.circular(6),
                             ),
-                            child: Text(
-                              mediaNumbersLabel(r),
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: Colors.white,
-                                fontFeatures: [FontFeature.tabularFigures()],
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
                               ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: ColoredBox(
-                      color: r['online'] == true
-                          ? Colors.white.withValues(alpha: 0.84)
-                          : offlineSurface.withValues(alpha: 0.92),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(6, 3, 6, 3),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SizedBox(height: 28, child: title),
-                            if (liveOf(r) case final live?)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 3),
-                                child: LiveActivity(
-                                  summary: live,
-                                  layout: LiveLayout.grid,
+                              child: Text(
+                                mediaNumbersLabel(r),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.white,
+                                  fontFeatures: [FontFeature.tabularFigures()],
                                 ),
                               ),
-                          ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: ColoredBox(
+                        color: r['online'] == true
+                            ? Colors.white.withValues(alpha: 0.84)
+                            : offlineSurface.withValues(alpha: 0.92),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 3, 6, 3),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(height: 28, child: title),
+                              if (liveOf(r) case final live?)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: LiveActivity(
+                                    summary: live,
+                                    layout: LiveLayout.grid,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+        ),
       ),
     );
   }

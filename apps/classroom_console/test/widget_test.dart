@@ -8,6 +8,8 @@ import 'package:classroom_console/main.dart';
 import 'package:classroom_console/agent.dart';
 import 'package:classroom_console/student_file_drop.dart';
 
+import 'support/shell.dart';
+
 class LiveAgent extends Agent {
   LiveAgent() : super([]);
   @override
@@ -48,6 +50,7 @@ void main() {
           ],
         };
       await tester.pumpWidget(ClassroomApp(agent: agent));
+      await monitorMode(tester);
       await tester.pumpAndSettle();
       expect(find.text('Offline PC'), findsOneWidget);
       expect(find.text('Tự động'), findsNothing);
@@ -94,6 +97,7 @@ void main() {
           ],
         };
       await tester.pumpWidget(ClassroomApp(agent: agent));
+      await monitorMode(tester);
       await tester.pumpAndSettle();
       // Grid: numbers only.
       expect(find.text('24 FPS · 2.9 MB/s'), findsOneWidget);
@@ -143,6 +147,7 @@ void main() {
           },
         };
       await tester.pumpWidget(ClassroomApp(agent: agent));
+      await monitorMode(tester);
       await tester.pumpAndSettle();
       // What was already there is shown but not announced.
       expect(find.byKey(const ValueKey('evidence-badge-one')), findsOneWidget);
@@ -163,7 +168,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Xem'), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, 'Xem'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       agent.dispose();
     },
@@ -220,6 +225,7 @@ void main() {
         {'id': 'ok', 'name': 'Lab PC 02', 'ip': '10.0.55.12', 'online': true},
       ];
       await tester.pumpWidget(ClassroomApp(agent: agent));
+      await monitorMode(tester);
       await tester.pumpAndSettle();
       void expectHighlight() {
         expect(find.text('AI · chatgpt.com'), findsOneWidget);
@@ -293,6 +299,7 @@ void main() {
           },
         };
       await tester.pumpWidget(ClassroomApp(agent: agent));
+      await monitorMode(tester);
       await tester.pumpAndSettle();
       Future<void> expectAll() async {
         expect(find.textContaining('example.org'), findsOneWidget);
@@ -359,6 +366,7 @@ void main() {
           },
         };
       await tester.pumpWidget(ClassroomApp(agent: agent));
+      await monitorMode(tester);
       await tester.pumpAndSettle();
       expect(find.byTooltip('Đang ghi màn hình'), findsOneWidget);
       await tester.tap(find.byIcon(Icons.view_list_outlined));
@@ -420,10 +428,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Set up macOS permissions'), findsNothing);
     }
+    await monitorMode(tester);
     expect(find.text('Lab PC 01'), findsOneWidget);
     expect(find.byType(StudentFileDrop), findsOneWidget);
-    expect(find.byTooltip('Dừng chiếu'), findsNothing);
-    expect(find.textContaining('Chiếu cho máy đã chọn'), findsNothing);
     expect(find.text('Ready to teach'), findsNothing);
     for (var i = 0; i < 5; i++) {
       await tester.tap(find.byIcon(Icons.view_list_outlined));
@@ -437,22 +444,32 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(find.byType(Checkbox), findsNothing);
+    await openTool(tester, 'show');
+    expect(menuItemEnabled(tester, 'Chiếu cho máy đã chọn'), isFalse);
+    expect(menuItemEnabled(tester, 'Dừng chiếu'), isFalse);
+    await closeMenus(tester);
+    // A click selects, as in NetSupport School; a double-click opens View.
+    await tester.tap(find.text('Lab PC 01'));
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+    expect(a.observed, isNull);
+    expect(find.byType(Dialog), findsNothing);
+    await openTool(tester, 'show');
+    expect(menuItemEnabled(tester, 'Chiếu cho máy đã chọn (1)'), isTrue);
+    await closeMenus(tester);
+    await tester.tap(find.text('Lab PC 01'));
+    await tester.pump(kDoubleTapMinTime);
     await tester.tap(find.text('Lab PC 01'));
     await tester.pumpAndSettle();
     expect(a.observed, 'one');
-    expect(find.byType(Dialog), findsNothing);
-    await tester.tap(find.byTooltip('Chọn nhiều máy để thao tác'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(Checkbox));
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Chiếu cho máy đã chọn (1)'), findsOneWidget);
     expect(tester.takeException(), isNull);
     tester.view.physicalSize = const Size(740, 520);
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.format_list_bulleted));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Chiếu cho máy đã chọn (1)'), findsOneWidget);
+    await openTool(tester, 'show');
+    expect(menuItemEnabled(tester, 'Chiếu cho máy đã chọn (1)'), isTrue);
+    await closeMenus(tester);
     expect(tester.takeException(), isNull);
     a.state['phase'] = 'starting';
     a.notifyListeners();
@@ -461,17 +478,19 @@ void main() {
     a.state['phase'] = 'sharing';
     a.notifyListeners();
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Dừng chiếu'), findsOneWidget);
+    await openTool(tester, 'show');
+    expect(menuItemEnabled(tester, 'Dừng chiếu'), isTrue);
     expect(
-      find.byTooltip('Điều khiển & chiếu màn hình học viên'),
-      findsNothing,
+      menuItemEnabled(tester, 'Điều khiển & chiếu màn hình học viên'),
+      isFalse,
     );
+    expect(menuItemEnabled(tester, 'Chiếu màn hình giảng viên'), isFalse);
+    expect(menuItemEnabled(tester, 'Chiếu cho máy đã chọn (1)'), isFalse);
+    await closeMenus(tester);
     expect(windowCalls.where((m) => m == 'minimize').length, 1);
     a.notifyListeners();
     await tester.pumpAndSettle();
     expect(windowCalls.where((m) => m == 'minimize').length, 1);
-    expect(find.byTooltip('Chiếu màn hình giảng viên'), findsNothing);
-    expect(find.textContaining('Chiếu cho máy đã chọn'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     a.dispose();
@@ -521,8 +540,8 @@ void main() {
     expect(find.text('ScreenCaptureKit TCC declined'), findsNothing);
     expect(find.byType(MaterialBanner), findsNothing);
     if (Platform.isMacOS) {
-      await tester.tap(find.byTooltip('Chiếu màn hình giảng viên'));
-      await tester.pumpAndSettle();
+      await openTool(tester, 'show');
+      await tapMenuItem(tester, 'Chiếu màn hình giảng viên');
       expect(calls, contains('openScreenRecordingSettings'));
     }
     await tester.pumpWidget(const SizedBox());
@@ -550,6 +569,7 @@ void main() {
           ),
         };
       await tester.pumpWidget(ClassroomApp(agent: a));
+      await monitorMode(tester);
       if (Platform.isMacOS) {
         await tester.pumpAndSettle();
         expect(find.text('Set up macOS permissions'), findsNothing);

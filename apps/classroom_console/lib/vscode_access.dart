@@ -704,12 +704,13 @@ class _VsCodeWindowState extends State<VsCodeWindow> {
                 ],
                 const SizedBox(height: 10),
                 Expanded(
-                  child: Container(
+                  // Material (not a coloured box) so list tiles paint on it.
+                  child: Material(
                     clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
+                    color: Colors.white,
+                    shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppDialog.border),
+                      side: const BorderSide(color: AppDialog.border),
                     ),
                     child: extensions.isEmpty
                         ? DialogEmpty(
