@@ -22,6 +22,21 @@ use std::{
 };
 use tracing::{info, warn};
 const VERSION: u32 = 1;
+/// Chat lines the Teacher keeps for the current session.
+const CHAT_LINES: usize = 200;
+/// Longest help request or chat line a Student can send.
+const MAX_NOTE: usize = 500;
+
+fn unix_ms() -> u64 {
+    media_core::unix_us() / 1000
+}
+
+fn push_chat(chat: &mut VecDeque<Value>, line: Value) {
+    if chat.len() >= CHAT_LINES {
+        chat.pop_front();
+    }
+    chat.push_back(line);
+}
 const MAX_PACKET: usize = 65536;
 const CHUNK: usize = 64 * 1024;
 pub const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
@@ -258,6 +273,14 @@ struct State {
     capabilities: HashMap<String, Value>,
     /// Students whose classroom lock screen is currently shown.
     locked: std::collections::HashSet<String>,
+    /// Locked Students whose lock screen is blank (black, no message).
+    blanked: std::collections::HashSet<String>,
+    /// Open help request per Student: (unix ms, what they typed).
+    help: HashMap<String, (u64, String)>,
+    /// This session's chat, oldest first, at most [`CHAT_LINES`].
+    chat: VecDeque<Value>,
+    /// What each Student entered when the Teacher took the register.
+    register: HashMap<String, Value>,
     /// Students whose clipboard the Teacher is currently clearing on copy.
     clipboard_blocked: std::collections::HashSet<String>,
     /// Internet mode enforced on each Student (absent = open).
@@ -432,6 +455,38 @@ impl Hub {
         self.5.lock().unwrap().insert(student.to_owned(), report);
     }
     /// Stores a Student's compact live summary (see `activity::live_summary`).
+    /// A help request or chat line the Student started (`student_note`).
+    pub(super) fn student_note(&self, student: &str, p: &ToolPacket) -> Result<()> {
+        let text: String = p.text.trim().chars().take(MAX_NOTE).collect();
+        let mut s = self.0.lock().unwrap();
+        match p.status.as_str() {
+            "help" => {
+                s.help.insert(student.to_owned(), (unix_ms(), text));
+            }
+            "help_cancel" => {
+                s.help.remove(student);
+            }
+            "chat" => {
+                anyhow::ensure!(!text.is_empty(), "Empty chat message");
+                let line = json!({"from":"student","student":student,"text":text,"ms":unix_ms()});
+                push_chat(&mut s.chat, line);
+            }
+            _ => anyhow::bail!("Unknown student note"),
+        }
+        info!(student_id = student, kind = %p.status, "Student note received");
+        Ok(())
+    }
+    /// Removes handled help requests; an empty list clears them all.
+    pub fn clear_help(&self, ids: &[String]) {
+        let mut s = self.0.lock().unwrap();
+        if ids.is_empty() {
+            s.help.clear();
+        } else {
+            for id in ids {
+                s.help.remove(id);
+            }
+        }
+    }
     pub(super) fn activity_live(&self, student: &str, p: &ToolPacket) -> Result<()> {
         anyhow::ensure!(
             p.text.len() <= crate::activity::MAX_SUMMARY_BYTES,
@@ -619,7 +674,14 @@ impl Hub {
         let mut apps_blocked: Vec<&String> = s.apps_blocked.iter().collect();
         apps_blocked.sort();
         let copilot_blocked: Vec<&String> = s.copilot_blocked.iter().collect();
-        json!({"evidence":s.evidence.snapshot(),"activity_live":self.activity_live_snapshot(&s),"recordings":self.recording_snapshot(&s.peers),"hardware":s.hardware.snapshot(&s.peers, &s.capabilities),"monitoring_badges":badges,"connection_popup":self.connection_popup(),"fs_jobs":fs_jobs,"locked":locked,"clipboard_blocked":clipboard_blocked,"vscode_blocked":vscode_blocked,"apps_blocked":apps_blocked,"copilot_blocked":copilot_blocked,"internet":s.internet,"capabilities":s.capabilities,"ready":s.peers.keys().collect::<Vec<_>>(),"jobs":s.jobs.iter().map(|j|json!({"id":j.packet.id,"kind":j.packet.action,"name":j.packet.name,"size":j.packet.size,"text":j.packet.text.chars().take(240).collect::<String>(),"targets":j.targets.iter().map(|(id,t)|json!({"id":id,"status":t.status,"done":t.done,"reply":t.reply,"error":t.error})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+        let mut blanked: Vec<&String> = s.blanked.iter().collect();
+        blanked.sort();
+        let help: serde_json::Map<String, Value> = s
+            .help
+            .iter()
+            .map(|(id, (ms, text))| (id.clone(), json!({"ms":ms,"text":text})))
+            .collect();
+        json!({"blanked":blanked,"help_requests":help,"chat":s.chat,"register":s.register,"evidence":s.evidence.snapshot(),"activity_live":self.activity_live_snapshot(&s),"recordings":self.recording_snapshot(&s.peers),"hardware":s.hardware.snapshot(&s.peers, &s.capabilities),"monitoring_badges":badges,"connection_popup":self.connection_popup(),"fs_jobs":fs_jobs,"locked":locked,"clipboard_blocked":clipboard_blocked,"vscode_blocked":vscode_blocked,"apps_blocked":apps_blocked,"copilot_blocked":copilot_blocked,"internet":s.internet,"capabilities":s.capabilities,"ready":s.peers.keys().collect::<Vec<_>>(),"jobs":s.jobs.iter().map(|j|json!({"id":j.packet.id,"kind":j.packet.action,"name":j.packet.name,"size":j.packet.size,"text":j.packet.text.chars().take(240).collect::<String>(),"targets":j.targets.iter().map(|(id,t)|json!({"id":id,"status":t.status,"done":t.done,"reply":t.reply,"error":t.error})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
     }
     /// Hashes a staged file off the caller's thread, then offers it to every
     /// recipient that has not been cancelled meanwhile. The hash lets Students
@@ -768,6 +830,7 @@ impl Hub {
             anyhow::ensure!(
                 [
                     "lock",
+                    "blank",
                     "unlock",
                     "reboot",
                     "shutdown",
@@ -816,7 +879,7 @@ impl Hub {
                 !p.text.is_empty() && p.text.chars().count() <= 2000,
                 "Message must contain 1–2000 characters"
             );
-            p.allow_reply = input["allow_reply"].as_bool().unwrap_or(true);
+            p.allow_reply = action != "message" || input["allow_reply"].as_bool().unwrap_or(true);
             None
         };
         let mut s = self.0.lock().unwrap();
@@ -840,6 +903,22 @@ impl Hub {
                 anyhow::ensure!(
                     s.capabilities.get(id).is_some_and(|c| c["power"] == 1),
                     "A selected Student runs an older build without power controls; update it via Classroom first"
+                );
+            }
+        }
+        if action == "power" && input["op"] == "blank" {
+            for id in recipients {
+                anyhow::ensure!(
+                    s.capabilities.get(id).is_some_and(|c| c["blank"] == 1),
+                    "A selected Student runs an older build without Blank screen; update it via Classroom first"
+                );
+            }
+        }
+        if action == "chat" || action == "register" {
+            for id in recipients {
+                anyhow::ensure!(
+                    s.capabilities.get(id).is_some_and(|c| c["notes"] == 1),
+                    "A selected Student runs an older build without chat and register; update it via Classroom first"
                 );
             }
         }
@@ -930,6 +1009,10 @@ impl Hub {
             .as_ref()
             .map(|src| (p.id.clone(), src.0.clone(), Arc::clone(&cancel)));
         let job_id = p.id.clone();
+        if action == "chat" {
+            let line = json!({"from":"teacher","to":recipients,"text":p.text,"ms":unix_ms()});
+            push_chat(&mut s.chat, line);
+        }
         s.jobs.push_back(Job {
             packet: p,
             source,
@@ -1023,6 +1106,9 @@ impl Hub {
         let State {
             jobs,
             locked,
+            blanked,
+            chat,
+            register,
             clipboard_blocked,
             internet,
             vscode_blocked,
@@ -1070,10 +1156,22 @@ impl Hub {
         );
         if p.status == "replied" {
             anyhow::ensure!(
-                j.packet.action == "message" && j.packet.allow_reply,
+                matches!(j.packet.action.as_str(), "message" | "chat" | "register")
+                    && j.packet.allow_reply,
                 "Reply not allowed"
             );
             t.reply.clone_from(&p.text);
+            match j.packet.action.as_str() {
+                "chat" => push_chat(
+                    chat,
+                    json!({"from":"student","student":student,"text":p.text,"ms":unix_ms()}),
+                ),
+                "register" => {
+                    let name: String = p.text.trim().chars().take(120).collect();
+                    register.insert(student.to_owned(), json!({"name":name,"ms":unix_ms()}));
+                }
+                _ => {}
+            }
         }
         if p.status == "error" {
             t.error = p.text.chars().take(300).collect();
@@ -1168,9 +1266,15 @@ impl Hub {
             {
                 Some("lock") => {
                     locked.insert(student.to_owned());
+                    blanked.remove(student);
+                }
+                Some("blank") => {
+                    locked.insert(student.to_owned());
+                    blanked.insert(student.to_owned());
                 }
                 Some("unlock") => {
                     locked.remove(student);
+                    blanked.remove(student);
                 }
                 Some("clipboard_block") => {
                     clipboard_blocked.insert(student.to_owned());
@@ -1461,6 +1565,11 @@ fn serve(
         } else {
             st.locked.remove(&hello.student);
         }
+        if capability.as_ref().is_some_and(|c| c["blanked"] == 1) {
+            st.blanked.insert(hello.student.clone());
+        } else {
+            st.blanked.remove(&hello.student);
+        }
         if capability
             .as_ref()
             .is_some_and(|c| c["vscode_blocked"] == 1)
@@ -1522,6 +1631,8 @@ fn serve(
     let result = (|| {
         let mut ack = packet("ok");
         ack.token = hub.2.get().cloned().unwrap_or_default();
+        // Lets a newer Student know it may send `student_note` packets.
+        ack.text = json!({"notes":1}).to_string();
         if confirmed {
             ack.status = "update_confirmed".into();
         }
@@ -1552,6 +1663,9 @@ fn serve(
                 send(s, &packet("ok"))?;
             } else if p.action == "event" {
                 hub.event(&hello.student, &p)?;
+                send(s, &packet("ok"))?;
+            } else if p.action == "student_note" {
+                hub.student_note(&hello.student, &p)?;
                 send(s, &packet("ok"))?;
             } else {
                 anyhow::ensure!(p.action == "poll", "Invalid tools action");
@@ -1724,6 +1838,14 @@ fn serve_file(
 fn publish_timeout(size: u64) -> Duration {
     Duration::from_secs(120 + size / (10 * 1024 * 1024))
 }
+/// What the classroom lock screen shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LockView {
+    pub message: String,
+    /// Blank screen: solid black, no text.
+    pub blank: bool,
+}
+
 #[derive(Default)]
 pub struct Inbox {
     pub(crate) badge: Mutex<crate::monitoring_badge::Request>,
@@ -1740,8 +1862,10 @@ pub struct Inbox {
     pub connection_popup: AtomicBool,
     pub terminal_active: AtomicUsize,
     connection_popup_doc: Mutex<Option<classroom_store::Doc>>,
-    lock: Mutex<Option<String>>,
+    lock: Mutex<Option<LockView>>,
     lock_epoch: AtomicU64,
+    /// Help requests and chat lines the Student started, waiting to be sent.
+    notes: Mutex<VecDeque<ToolPacket>>,
     last_poll_ms: AtomicU64,
     clipboard_guard: Mutex<Option<super::clipboard_guard::ClipboardGuard>>,
 }
@@ -1802,16 +1926,30 @@ impl Inbox {
             }
         }
     }
+    /// Queues a help request (`help`, `help_cancel`) or chat line (`chat`)
+    /// for the Teacher. A newer help request replaces one not yet sent.
+    pub(crate) fn note(&self, kind: &str, text: &str) {
+        let mut q = self.notes.lock().unwrap();
+        if kind.starts_with("help") {
+            q.retain(|p| !p.status.starts_with("help"));
+        }
+        if q.len() < 16 {
+            let mut p = packet("student_note");
+            p.status = kind.into();
+            p.text = text.trim().chars().take(MAX_NOTE).collect();
+            q.push_back(p);
+        }
+    }
     pub fn message_epoch(&self) -> u64 {
         self.message_epoch.load(Ordering::Acquire)
     }
-    /// Shows (`Some(message)`) or removes the classroom lock screen.
-    pub(crate) fn set_lock(&self, message: Option<String>) {
-        *self.lock.lock().unwrap() = message;
+    /// Shows (`Some(view)`) or removes the classroom lock screen.
+    pub(crate) fn set_lock(&self, view: Option<LockView>) {
+        *self.lock.lock().unwrap() = view;
         self.lock_epoch.fetch_add(1, Ordering::AcqRel);
     }
-    /// `(change counter, lock message)`; `None` message means unlocked.
-    pub(crate) fn lock_state(&self) -> (u64, Option<String>) {
+    /// `(change counter, lock view)`; `None` means unlocked.
+    pub(crate) fn lock_state(&self) -> (u64, Option<LockView>) {
         (
             self.lock_epoch.load(Ordering::Acquire),
             self.lock.lock().unwrap().clone(),
@@ -2108,7 +2246,11 @@ pub fn student(
                     let mut hello = packet("hello");
                     hello.student.clone_from(&identity);
                     let mut capabilities = super::dev_update::capabilities();
-                    capabilities["locked"] = json!(u8::from(inbox.lock_state().1.is_some()));
+                    let lock = inbox.lock_state().1;
+                    capabilities["locked"] = json!(u8::from(lock.is_some()));
+                    capabilities["blanked"] = json!(u8::from(lock.is_some_and(|l| l.blank)));
+                    capabilities["blank"] = json!(1);
+                    capabilities["notes"] = json!(1);
                     capabilities["clipboard_blocked"] = json!(u8::from(inbox.clipboard_blocked()));
                     capabilities["hardware"] =
                         json!(u8::from(crate::hardware_control::supported()));
@@ -2145,6 +2287,8 @@ pub fn student(
                         super::dev_update::connected();
                     }
                     inbox.bind_message_session(&ack.token);
+                    let notes_ok =
+                        serde_json::from_str::<Value>(&ack.text).is_ok_and(|v| v["notes"] == 1);
                     info!("Student classroom tools ready");
                     // Per connection: the Teacher's icon cache starts empty too.
                     let mut sent_icons = std::collections::HashSet::<String>::new();
@@ -2221,6 +2365,19 @@ pub fn student(
                                 discard.action = "recording_discard".into();
                                 let _ = recorder.command(discard);
                             }
+                        }
+                        for _ in 0..16 {
+                            let Some(p) = inbox.notes.lock().unwrap().pop_front() else {
+                                break;
+                            };
+                            if !notes_ok {
+                                warn!(
+                                    "Teacher is too old for help requests and chat; note dropped"
+                                );
+                                continue;
+                            }
+                            send(&mut s, &p)?;
+                            anyhow::ensure!(read(&mut s)?.action == "ok", "Student note rejected");
                         }
                         for _ in 0..16 {
                             let p = inbox.events.lock().unwrap().pop_front();
@@ -2479,7 +2636,7 @@ pub fn student(
                                 );
                                 inbox.set_connection_popup(p.status == "on");
                             }
-                            "message" => {
+                            "message" | "chat" | "register" => {
                                 let mut q = inbox.messages.lock().unwrap();
                                 if q.len() < 16 {
                                     inbox.event(&p.id, "delivered", "", 0);
@@ -3390,6 +3547,148 @@ mod tests {
             hub.snapshot()["jobs"][0]["targets"][0]["reply"],
             "current reply"
         );
+    }
+
+    fn note(kind: &str, text: &str) -> ToolPacket {
+        let mut p = packet("student_note");
+        p.status = kind.into();
+        p.text = text.into();
+        p
+    }
+
+    #[test]
+    fn help_requests_and_student_chat_reach_the_snapshot() {
+        let hub = Hub::default();
+        hub.student_note("a", &note("help", "  stuck on step 3 "))
+            .unwrap();
+        hub.student_note("b", &note("help", "")).unwrap();
+        hub.student_note("a", &note("chat", "is the quiz graded?"))
+            .unwrap();
+        assert!(hub.student_note("a", &note("chat", "   ")).is_err());
+        assert!(hub.student_note("a", &note("reboot", "")).is_err());
+        let snapshot = hub.snapshot();
+        assert_eq!(snapshot["help_requests"]["a"]["text"], "stuck on step 3");
+        assert_eq!(snapshot["help_requests"]["b"]["text"], "");
+        assert_eq!(snapshot["chat"][0]["student"], "a");
+        assert_eq!(snapshot["chat"][0]["from"], "student");
+        hub.student_note("b", &note("help_cancel", "")).unwrap();
+        hub.clear_help(&["a".into()]);
+        assert_eq!(hub.snapshot()["help_requests"], json!({}));
+    }
+
+    #[test]
+    fn chat_log_is_bounded() {
+        let hub = Hub::default();
+        for i in 0..CHAT_LINES + 5 {
+            hub.student_note("a", &note("chat", &format!("line {i}")))
+                .unwrap();
+        }
+        let chat = hub.snapshot()["chat"].as_array().unwrap().clone();
+        assert_eq!(chat.len(), CHAT_LINES);
+        assert_eq!(chat[0]["text"], "line 5");
+    }
+
+    #[test]
+    fn chat_and_register_need_capable_students_and_record_replies() {
+        let temp = TestFolder(test_folder());
+        let outbox = temp.0.join("outbox");
+        fs::create_dir_all(&outbox).unwrap();
+        let hub = Arc::new(Hub::default());
+        {
+            let mut s = hub.0.lock().unwrap();
+            s.peers.insert("new".into(), 1);
+            s.peers.insert("old".into(), 1);
+            s.capabilities.insert("new".into(), json!({"notes":1}));
+            s.capabilities.insert("old".into(), json!({}));
+        }
+        let text = json!({"text":"Hello class"});
+        assert!(hub.submit("chat", &["old".into()], &text, &outbox).is_err());
+        hub.submit("chat", &["new".into()], &text, &outbox).unwrap();
+        hub.submit(
+            "register",
+            &["new".into()],
+            &json!({"text":"Your name?"}),
+            &outbox,
+        )
+        .unwrap();
+        let ids: Vec<String> = hub
+            .0
+            .lock()
+            .unwrap()
+            .jobs
+            .iter()
+            .map(|j| j.packet.id.clone())
+            .collect();
+        assert!(hub
+            .0
+            .lock()
+            .unwrap()
+            .jobs
+            .iter()
+            .all(|j| j.packet.allow_reply));
+        for (id, reply) in ids.iter().zip(["Thanks!", " Nguyen Van A - 2101 "]) {
+            let mut e = packet("event");
+            e.id.clone_from(id);
+            e.status = "replied".into();
+            e.text = reply.into();
+            hub.event("new", &e).unwrap();
+        }
+        let snapshot = hub.snapshot();
+        assert_eq!(snapshot["chat"][0]["from"], "teacher");
+        assert_eq!(snapshot["chat"][0]["to"][0], "new");
+        assert_eq!(snapshot["chat"][1]["text"], "Thanks!");
+        assert_eq!(snapshot["register"]["new"]["name"], "Nguyen Van A - 2101");
+    }
+
+    #[test]
+    fn blank_tracks_locked_and_blanked_until_unlock() {
+        let temp = TestFolder(test_folder());
+        let outbox = temp.0.join("outbox");
+        fs::create_dir_all(&outbox).unwrap();
+        let hub = Arc::new(Hub::default());
+        {
+            let mut s = hub.0.lock().unwrap();
+            s.peers.insert("a".into(), 1);
+            s.peers.insert("old".into(), 1);
+            s.capabilities
+                .insert("a".into(), json!({"power":1,"blank":1}));
+            s.capabilities.insert("old".into(), json!({"power":1}));
+        }
+        assert!(hub
+            .submit("power", &["old".into()], &json!({"op":"blank"}), &outbox)
+            .is_err());
+        let complete = |op: &str| {
+            hub.submit("power", &["a".into()], &json!({"op":op}), &outbox)
+                .unwrap();
+            let id = hub.0.lock().unwrap().jobs.back().unwrap().packet.id.clone();
+            let mut e = packet("event");
+            e.id = id;
+            e.status = "complete".into();
+            hub.event("a", &e).unwrap();
+        };
+        complete("blank");
+        assert_eq!(hub.snapshot()["blanked"], json!(["a"]));
+        assert_eq!(hub.snapshot()["locked"], json!(["a"]));
+        complete("lock");
+        assert_eq!(hub.snapshot()["blanked"], json!([]));
+        complete("blank");
+        complete("unlock");
+        assert_eq!(hub.snapshot()["blanked"], json!([]));
+        assert_eq!(hub.snapshot()["locked"], json!([]));
+    }
+
+    #[test]
+    fn student_notes_wait_in_the_inbox_and_help_replaces_help() {
+        let inbox = Inbox::default();
+        inbox.note("help", "first");
+        inbox.note("chat", "hi");
+        inbox.note("help", "second");
+        let q = inbox.notes.lock().unwrap();
+        let kinds: Vec<_> = q
+            .iter()
+            .map(|p| (p.status.as_str(), p.text.as_str()))
+            .collect();
+        assert_eq!(kinds, [("chat", "hi"), ("help", "second")]);
     }
 
     #[test]

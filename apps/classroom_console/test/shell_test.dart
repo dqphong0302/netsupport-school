@@ -147,8 +147,10 @@ void main() {
       await tapMenuItem(tester, style.label);
       expect(find.text('Máy 1'), findsOneWidget);
       expect(agent.preferences['icon_style'], style.name);
+      if (style == IconStyle.details) {
+        expect(find.text('Địa chỉ IP'), findsOneWidget);
+      }
     }
-    expect(find.text('Địa chỉ IP'), findsOneWidget);
     await monitorMode(tester);
     expect(agent.preferences['shell_mode'], 'monitor');
     expect(tester.takeException(), isNull);

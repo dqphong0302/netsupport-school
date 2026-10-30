@@ -258,6 +258,9 @@ pub(super) fn run(
                             }
                         }
                         super::desktop_tray::Command::Exit => break,
+                        // Help and chat are Student-only tray items.
+                        super::desktop_tray::Command::Help | super::desktop_tray::Command::Chat => {
+                        }
                         super::desktop_tray::Command::Settings if session.is_none() => {
                             if let Some(value) =
                                 super::launcher::show_settings(super::launcher::LaunchSelection {

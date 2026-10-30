@@ -17,6 +17,12 @@ const lockAction = PowerAction(
   Icons.lock_outline,
   'Đã khóa',
 );
+const blankAction = PowerAction(
+  'blank',
+  'Tắt màn hình (Blank)',
+  Icons.desktop_access_disabled_outlined,
+  'Đã tắt màn hình',
+);
 const unlockAction = PowerAction(
   'unlock',
   'Mở khóa màn hình',
@@ -124,6 +130,7 @@ List<PopupMenuEntry<String>> powerMenuItems({
 
 PowerAction actionFor(String op) => switch (op) {
   'lock' => lockAction,
+  'blank' => blankAction,
   'unlock' => unlockAction,
   'logout' => logoutAction,
   'reboot' => rebootAction,
@@ -182,6 +189,7 @@ Future<void> runPower(
     controller.dispose();
     if (ok != true) return;
   } else if (op != 'unlock' &&
+      op != 'blank' &&
       op != 'clipboard_block' &&
       op != 'clipboard_allow') {
     final detail = switch (op) {

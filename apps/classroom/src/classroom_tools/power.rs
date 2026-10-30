@@ -1,6 +1,6 @@
 //! Student side of class-wide power and screen-lock controls. The result is
 //! reported to the Teacher *before* a command that ends this session runs.
-use super::Inbox;
+use super::{Inbox, LockView};
 use anyhow::{Context, Result};
 use protocol::ToolPacket;
 use serde_json::Value;
@@ -14,6 +14,7 @@ const DEFAULT_GRACE_SECONDS: u32 = 15;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Op {
     Lock,
+    Blank,
     Unlock,
     Reboot,
     Shutdown,
@@ -24,6 +25,7 @@ enum Op {
 fn parse(op: &str) -> Option<Op> {
     Some(match op {
         "lock" => Op::Lock,
+        "blank" => Op::Blank,
         "unlock" => Op::Unlock,
         "reboot" => Op::Reboot,
         "shutdown" => Op::Shutdown,
@@ -96,8 +98,19 @@ pub(super) fn run(p: ToolPacket, inbox: Arc<Inbox>) {
     match op {
         Op::Lock => {
             let message = request["message"].as_str().unwrap_or("").trim().to_owned();
-            inbox.set_lock(Some(message));
+            inbox.set_lock(Some(LockView {
+                message,
+                blank: false,
+            }));
             info!(job_id=%p.id,"Student screen locked by Teacher");
+            inbox.event(&p.id, "complete", "", 0);
+        }
+        Op::Blank => {
+            inbox.set_lock(Some(LockView {
+                message: String::new(),
+                blank: true,
+            }));
+            info!(job_id=%p.id,"Student screen blanked by Teacher");
             inbox.event(&p.id, "complete", "", 0);
         }
         Op::Unlock => {
@@ -140,6 +153,7 @@ mod tests {
     #[test]
     fn only_known_operations_parse() {
         assert_eq!(parse("lock"), Some(Op::Lock));
+        assert_eq!(parse("blank"), Some(Op::Blank));
         assert_eq!(parse("logout"), Some(Op::Logout));
         assert_eq!(parse("rm -rf"), None);
     }
@@ -154,7 +168,13 @@ mod tests {
             run(p, Arc::clone(&inbox));
         };
         lock("lock", " Eyes on the board ");
-        assert_eq!(inbox.lock_state().1.as_deref(), Some("Eyes on the board"));
+        let view = inbox.lock_state().1.unwrap();
+        assert_eq!(view.message, "Eyes on the board");
+        assert!(!view.blank);
+        lock("blank", "ignored");
+        let view = inbox.lock_state().1.unwrap();
+        assert!(view.blank);
+        assert!(view.message.is_empty());
         lock("unlock", "");
         assert!(inbox.lock_state().1.is_none());
     }

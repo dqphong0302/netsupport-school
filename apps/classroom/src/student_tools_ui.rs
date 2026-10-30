@@ -188,30 +188,49 @@ impl StudentToolsUi {
     /// A lock the Teacher can no longer lift (silent for this long) ends itself.
     const LOCK_FAILSAFE_MS: u64 = 60_000;
     fn pump_lock(&mut self) {
-        let (epoch, message) = self.inbox.lock_state();
-        if message.is_some() && self.inbox.silent_ms() > Self::LOCK_FAILSAFE_MS {
+        let (epoch, view) = self.inbox.lock_state();
+        if view.is_some() && self.inbox.silent_ms() > Self::LOCK_FAILSAFE_MS {
             tracing::warn!("Teacher silent too long; lifting screen lock");
             self.inbox.set_lock(None);
             self.lock = None;
             return;
         }
-        let Some(message) = message else {
+        let Some(view) = view else {
             self.lock = None;
             return;
         };
         if let Some(lock) = self.lock.as_mut() {
             if lock.epoch() != epoch {
-                lock.update(epoch, &message);
+                lock.update(epoch, &view);
             }
             if lock.pump().is_err() {
                 self.lock = None;
             }
         } else if self.lock_retry.elapsed() >= std::time::Duration::from_secs(1) {
             self.lock_retry = std::time::Instant::now();
-            match super::student_lock::Lock::start(epoch, &message) {
+            match super::student_lock::Lock::start(epoch, &view) {
                 Ok(lock) => self.lock = Some(lock),
                 Err(error) => tracing::warn!(%error, "Could not show lock screen"),
             }
+        }
+    }
+    /// Opens a window for the Student to ask for help (`help`) or write to
+    /// the Teacher (`chat`), unless another message window is open.
+    pub fn compose(&mut self, kind: &str) {
+        if self.popup.is_some() {
+            return;
+        }
+        let mut p = ToolPacket::default();
+        p.action = format!("compose_{kind}");
+        p.text = if kind == "help" {
+            "Tell your teacher what you need (optional), then press Send.".into()
+        } else {
+            "Write a message to your teacher, then press Send.".into()
+        };
+        p.allow_reply = true;
+        match Popup::new(p) {
+            Ok(popup) => self.popup = Some(popup),
+            Err(error) => tracing::warn!(%error, "Could not open the message window"),
         }
     }
     pub fn pump(&mut self) {
@@ -237,17 +256,25 @@ impl StudentToolsUi {
         match p.pump() {
             Ok(Some((status, text))) => {
                 p.window.set_visible(false);
-                self.inbox.event(&p.message.id, status, &text, 0);
+                if let Some(kind) = p.message.action.strip_prefix("compose_") {
+                    if status == "replied" {
+                        self.inbox.note(kind, &text);
+                    }
+                } else {
+                    self.inbox.event(&p.message.id, status, &text, 0);
+                }
                 self.popup = None;
             }
             Ok(None) => {}
             Err(e) => {
-                self.inbox.event(
-                    &p.message.id,
-                    "error",
-                    &format!("Message window failed: {e}"),
-                    0,
-                );
+                if !is_compose(&p.message) {
+                    self.inbox.event(
+                        &p.message.id,
+                        "error",
+                        &format!("Message window failed: {e}"),
+                        0,
+                    );
+                }
                 self.popup = None;
             }
         }
@@ -255,7 +282,7 @@ impl StudentToolsUi {
 }
 impl Drop for StudentToolsUi {
     fn drop(&mut self) {
-        if let Some(p) = self.popup.take() {
+        if let Some(p) = self.popup.take().filter(|p| !is_compose(&p.message)) {
             self.inbox.event(&p.message.id, "dismissed", "", 0);
         }
     }
@@ -278,6 +305,18 @@ fn open_window(width: usize, height: usize) -> Result<Window> {
     let (x, y) = centered(window.work_area(), window.outer_frame());
     window.set_outer_origin(x, y);
     Ok(window)
+}
+fn is_compose(message: &ToolPacket) -> bool {
+    message.action.starts_with("compose_")
+}
+fn popup_title(action: &str) -> &'static str {
+    match action {
+        "chat" => "Chat from your teacher",
+        "register" => "Register: enter your full name and student ID",
+        "compose_help" => "Ask your teacher for help",
+        "compose_chat" => "Message your teacher",
+        _ => "Message from your teacher",
+    }
 }
 impl Popup {
     fn new(message: ToolPacket) -> Result<Self> {
@@ -314,7 +353,14 @@ impl Popup {
         };
         p.present()?;
         p.window.set_visible(true);
+        if p.message.action.starts_with("compose_") || p.message.action == "register" {
+            p.set_replying(true)?;
+        }
         Ok(p)
+    }
+    /// A help request may be sent without a description.
+    fn can_send(&self) -> bool {
+        !self.reply.trim().is_empty() || self.message.action == "compose_help"
     }
     fn present(&mut self) -> Result<()> {
         self.canvas.set_density(self.window.backing_scale());
@@ -438,7 +484,7 @@ impl Popup {
         self.hover = at(self.window.get_mouse_pos(MouseMode::Discard));
         let pointer = self.window.get_mouse_pos(MouseMode::Discard);
         let over_input = self.replying && pointer.is_some_and(|(x, y)| self.in_reply_box(x, y));
-        let can_send = !self.reply.trim().is_empty();
+        let can_send = self.can_send();
         self.window.set_cursor_style(match self.hover {
             Some(Button::Send) if !can_send => CursorStyle::Arrow,
             Some(_) => CursorStyle::OpenHand, // the pointing hand, see vendor/minifb
@@ -527,7 +573,7 @@ impl Popup {
             Button::Ok | Button::Close => return Ok(Some(("dismissed", String::new()))),
             Button::Reply => self.set_replying(true)?,
             Button::Cancel => self.set_replying(false)?,
-            Button::Send if !self.reply.trim().is_empty() => {
+            Button::Send if self.can_send() => {
                 return Ok(Some(("replied", self.reply.trim().to_owned())));
             }
             Button::Send => self.focus = Focus::Input,
@@ -550,6 +596,8 @@ impl Popup {
             ..
         } = self.layout;
         let hover = self.hover;
+        let title = popup_title(&self.message.action);
+        let can_send = self.can_send();
         let c = &mut self.canvas;
         c.pixels.fill(BACKGROUND);
         c.fill_rect([0, 0, width, 3], ACCENT);
@@ -557,7 +605,7 @@ impl Popup {
         c.disc(PAD as f32 + 16.0, 30.0, 16.0, 0x00dd_eff1);
         c.round_rect([PAD + 8, 23, 17, 12], 4, ACCENT);
         c.disc(PAD as f32 + 12.0, 36.5, 2.4, ACCENT);
-        c.text_bold(PAD + 44, 20, "Message from your teacher", INK, 15);
+        c.text_bold(PAD + 44, 20, title, INK, 15);
         let close = self.layout.close_button();
         let close_hot = hover == Some(Button::Close);
         if close_hot {
@@ -629,7 +677,6 @@ impl Popup {
             };
             c.text_px(PAD, self.layout.buttons_top + 11, notice, MUTED, 12);
         }
-        let can_send = !self.reply.trim().is_empty();
         for (button, area) in self.layout.buttons(self.replying, self.message.allow_reply) {
             let primary = matches!(button, Button::Ok | Button::Send);
             let disabled = button == Button::Send && !can_send;

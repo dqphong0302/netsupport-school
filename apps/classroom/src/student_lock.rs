@@ -3,6 +3,7 @@
 //! until the Teacher unlocks it. The Student cannot dismiss it;
 //! `StudentToolsUi` removes it when the Teacher unlocks, a different Teacher
 //! session takes over, or the Teacher has been silent for too long.
+use super::classroom_tools::LockView;
 use super::dashboard_view::Canvas;
 use anyhow::Result;
 use minifb::{Window, WindowOptions};
@@ -166,13 +167,13 @@ pub struct LockScreen {
     window: Window,
     canvas: Canvas,
     pub epoch: u64,
-    message: String,
+    view: LockView,
     last_draw: Instant,
     #[cfg(windows)]
     _input: input::Guard,
 }
 impl LockScreen {
-    pub fn new(epoch: u64, message: &str) -> Result<Self> {
+    pub fn new(epoch: u64, view: &LockView) -> Result<Self> {
         let (initial_w, initial_h) = (320, 200);
         let mut window = Window::new(
             TITLE,
@@ -204,7 +205,7 @@ impl LockScreen {
             window,
             canvas: Canvas::new(w, h),
             epoch,
-            message: message.to_owned(),
+            view: view.clone(),
             last_draw: Instant::now() - REDRAW,
             #[cfg(windows)]
             _input: input::Guard::install(),
@@ -214,9 +215,9 @@ impl LockScreen {
         raise(&lock.window);
         Ok(lock)
     }
-    pub fn set_message(&mut self, epoch: u64, message: &str) {
+    pub fn set_view(&mut self, epoch: u64, view: &LockView) {
         self.epoch = epoch;
-        message.clone_into(&mut self.message);
+        view.clone_into(&mut self.view);
         self.last_draw = Instant::now() - REDRAW;
     }
     /// Redraws a few times per second, which also pumps window/hook messages
@@ -242,6 +243,10 @@ impl LockScreen {
     }
     fn draw(&mut self) {
         let (w, h) = (self.canvas.width, self.canvas.height);
+        if self.view.blank {
+            self.canvas.fill_rect([0, 0, w, h], 0);
+            return;
+        }
         self.canvas.fill_rect([0, 0, w, h], BACKGROUND);
         let cx = w / 2;
         let top = h / 3;
@@ -257,7 +262,8 @@ impl LockScreen {
         self.canvas
             .text(cx.saturating_sub(tw / 2), top + 92, title, TEXT, 2);
         let mut y = top + 140;
-        let lines = super::student_tools_ui::wrap(&self.canvas, &self.message, w.min(900) - 80);
+        let lines =
+            super::student_tools_ui::wrap(&self.canvas, &self.view.message, w.min(900) - 80);
         for line in lines.iter().take(8).filter(|l| !l.is_empty()) {
             let lw = self.canvas.text_width(line, 1);
             self.canvas
@@ -282,7 +288,7 @@ pub struct Lock {
 }
 #[cfg(windows)]
 struct Shared {
-    message: std::sync::Mutex<(u64, String)>,
+    view: std::sync::Mutex<(u64, LockView)>,
     stop: std::sync::atomic::AtomicBool,
     alive: std::sync::atomic::AtomicBool,
     heartbeat_ms: std::sync::atomic::AtomicU64,
@@ -295,10 +301,10 @@ fn now_ms() -> u64 {
 impl Lock {
     /// If the UI thread stops calling `pump` for this long, the lock lifts.
     const ORPHAN_MS: u64 = 10_000;
-    pub fn start(epoch: u64, message: &str) -> Result<Self> {
+    pub fn start(epoch: u64, view: &LockView) -> Result<Self> {
         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
         let shared = std::sync::Arc::new(Shared {
-            message: std::sync::Mutex::new((epoch, message.to_owned())),
+            view: std::sync::Mutex::new((epoch, view.clone())),
             stop: AtomicBool::new(false),
             alive: AtomicBool::new(true),
             heartbeat_ms: AtomicU64::new(now_ms()),
@@ -306,8 +312,8 @@ impl Lock {
         let (ready, started) = std::sync::mpsc::channel::<std::result::Result<(), String>>();
         let worker = std::sync::Arc::clone(&shared);
         let thread = std::thread::spawn(move || {
-            let (epoch, message) = worker.message.lock().unwrap().clone();
-            let mut screen = match LockScreen::new(epoch, &message) {
+            let (epoch, view) = worker.view.lock().unwrap().clone();
+            let mut screen = match LockScreen::new(epoch, &view) {
                 Ok(screen) => {
                     let _ = ready.send(Ok(()));
                     screen
@@ -323,9 +329,9 @@ impl Lock {
                     < Self::ORPHAN_MS
             {
                 input::pump_messages();
-                let (epoch, message) = worker.message.lock().unwrap().clone();
+                let (epoch, view) = worker.view.lock().unwrap().clone();
                 if epoch != screen.epoch {
-                    screen.set_message(epoch, &message);
+                    screen.set_view(epoch, &view);
                 }
                 if screen.pump().is_err() {
                     break;
@@ -347,9 +353,9 @@ impl Lock {
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
-    pub fn update(&mut self, epoch: u64, message: &str) {
+    pub fn update(&mut self, epoch: u64, view: &LockView) {
         self.epoch = epoch;
-        *self.shared.message.lock().unwrap() = (epoch, message.to_owned());
+        *self.shared.view.lock().unwrap() = (epoch, view.clone());
     }
     /// Heartbeat from the UI thread; `Err` once the lock thread has ended.
     pub fn pump(&mut self) -> Result<()> {
@@ -378,14 +384,14 @@ impl Drop for Lock {
 pub struct Lock(LockScreen);
 #[cfg(not(windows))]
 impl Lock {
-    pub fn start(epoch: u64, message: &str) -> Result<Self> {
-        LockScreen::new(epoch, message).map(Self)
+    pub fn start(epoch: u64, view: &LockView) -> Result<Self> {
+        LockScreen::new(epoch, view).map(Self)
     }
     pub fn epoch(&self) -> u64 {
         self.0.epoch
     }
-    pub fn update(&mut self, epoch: u64, message: &str) {
-        self.0.set_message(epoch, message);
+    pub fn update(&mut self, epoch: u64, view: &LockView) {
+        self.0.set_view(epoch, view);
     }
     pub fn pump(&mut self) -> Result<()> {
         self.0.pump()

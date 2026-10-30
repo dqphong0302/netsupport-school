@@ -35,6 +35,10 @@ import 'app_access.dart';
 import 'remote_terminal.dart';
 import 'app_dialog.dart';
 import 'teacher_ribbon.dart';
+import 'class/communication.dart';
+import 'class/groups.dart';
+import 'class/layout_view.dart';
+import 'class/scan.dart';
 import 'shell/assets.dart';
 import 'shell/group_bar.dart';
 import 'shell/menu_bar.dart';
@@ -359,6 +363,26 @@ class _ConsoleState extends State<Console> with WindowListener {
   String? anchorId;
   List<String> visibleOrder = const [];
 
+  /// Open group tab (`all` or a [StudentGroup.id]) and the saved groups.
+  String group = 'all';
+  List<StudentGroup> groups = [];
+
+  /// Classroom layout: saved icon places (fractions), lock and background.
+  Map<String, Offset> layoutPositions = {};
+  bool layoutLocked = false;
+  String? layoutBackground;
+
+  /// Help requests already announced; the first snapshot is not announced.
+  Set<String> seenHelp = {};
+  bool helpBaselined = false;
+
+  StudentGroup? get currentGroup =>
+      groups.where((g) => g.id == group).firstOrNull;
+
+  /// Whether a Student belongs to the open group tab.
+  bool inGroup(Map<String, dynamic> r) =>
+      currentGroup?.members.contains(r['id']) ?? true;
+
   /// `setState` for the shell extension in console_shell.dart.
   void rebuild(VoidCallback fn) => setState(fn);
 
@@ -382,7 +406,7 @@ class _ConsoleState extends State<Console> with WindowListener {
     final online = agent.students.where((r) => r['online'] == true);
     final targets = selectionMode
         ? online.where((r) => selected.contains(r['id']))
-        : online;
+        : online.where(inGroup);
     final ids = targets.map((r) => r['id'] as String).toList();
     if (ids.any((id) => !ready.contains(id))) return const [];
     return ids.where(ready.contains).toList();
@@ -980,8 +1004,37 @@ class _ConsoleState extends State<Console> with WindowListener {
     );
   }
 
+  /// Tells the Teacher when a Student raises a hand.
+  void announceHelp() {
+    if (agent.state['tools'] is! Map) return;
+    final requests = helpRequests(agent);
+    final ids = {for (final r in requests) r.$1};
+    final fresh = ids.difference(seenHelp);
+    seenHelp = ids;
+    if (!helpBaselined) {
+      helpBaselined = true;
+      return;
+    }
+    if (fresh.isEmpty || !mounted) return;
+    final names = [
+      for (final s in agent.students)
+        if (fresh.contains(s['id'])) '${s['name']}',
+    ];
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text('${names.join(', ')} đang giơ tay cần trợ giúp'),
+        action: SnackBarAction(
+          label: 'Mở',
+          onPressed: () => showHelpRequests(context, agent, onView: inspect),
+        ),
+      ),
+    );
+  }
+
   void changed() {
     announceEvidence();
+    announceHelp();
     if (!loadedView && agent.connected) {
       view =
           agent.preferences['view'] as String? ??
@@ -991,6 +1044,19 @@ class _ConsoleState extends State<Console> with WindowListener {
       sortMode = StudentSort.fromId(agent.preferences['sort']);
       mode = ShellMode.fromId(agent.preferences['shell_mode']);
       iconStyle = IconStyle.fromId(agent.preferences['icon_style']);
+      groups = groupsFromPreferences(agent.preferences['groups']);
+      final places = agent.preferences['layout_positions'];
+      layoutPositions = {
+        if (places is Map)
+          for (final e in places.entries)
+            if (e.value is List && (e.value as List).length == 2)
+              '${e.key}': Offset(
+                ((e.value as List)[0] as num).toDouble(),
+                ((e.value as List)[1] as num).toDouble(),
+              ),
+      };
+      layoutLocked = agent.preferences['layout_locked'] == true;
+      layoutBackground = agent.preferences['layout_background'] as String?;
       gridSize = (agent.preferences['grid_size'] as num? ?? 300)
           .toDouble()
           .clamp(180, 480);
@@ -1047,6 +1113,7 @@ class _ConsoleState extends State<Console> with WindowListener {
     final rows = sortStudents(
       agent.students
           .where((r) => showOffline || r['online'] == true)
+          .where(inGroup)
           .where(
             (r) => '${r['name']} ${r['ip']}'.toLowerCase().contains(
               query.toLowerCase(),
@@ -1076,12 +1143,7 @@ class _ConsoleState extends State<Console> with WindowListener {
             children: [
               ShellMenuBar(menus: shellMenus(shell)),
               ShellToolbar(items: shellTools(shell)),
-              ShellGroupBar(
-                groups: [ShellGroup('all', 'Tất cả', agent.students.length)],
-                current: 'all',
-                onSelect: (_) {},
-                trailing: shellSearch(),
-              ),
+              shellGroupBar(),
               if (shownError != null)
                 MaterialBanner(
                   content: Text(shownError),

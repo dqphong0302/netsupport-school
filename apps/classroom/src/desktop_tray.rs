@@ -7,6 +7,10 @@ pub enum Command {
     Settings,
     Restart,
     Exit,
+    /// Student asks the Teacher for help.
+    Help,
+    /// Student writes to the Teacher.
+    Chat,
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -20,6 +24,8 @@ mod native {
         icon: TrayIcon,
         show: MenuItem,
         settings: MenuItem,
+        help: MenuItem,
+        chat: MenuItem,
         exit: MenuItem,
         restart: MenuItem,
         status: MenuItem,
@@ -39,11 +45,15 @@ mod native {
                 None,
             );
             let settings = MenuItem::new("Settings...", true, None);
+            let help = MenuItem::new("Request help...", true, None);
+            let chat = MenuItem::new("Message teacher...", true, None);
             let exit = MenuItem::new("Exit Classroom", true, None);
             let restart = MenuItem::new("Restart Classroom", true, None);
             menu.append_items(&[&status, &PredefinedMenuItem::separator()])?;
             if teacher {
                 menu.append(&show)?;
+            } else {
+                menu.append_items(&[&help, &chat, &PredefinedMenuItem::separator()])?;
             }
             menu.append_items(&[&settings, &PredefinedMenuItem::separator()])?;
             // Windows Students expose status/settings, never a normal quit path.
@@ -79,6 +89,8 @@ mod native {
                 icon,
                 show,
                 settings,
+                help,
+                chat,
                 exit,
                 restart,
                 status,
@@ -95,6 +107,12 @@ mod native {
                 }
                 if event.id == *self.exit.id() {
                     return Some(Command::Exit);
+                }
+                if event.id == *self.help.id() {
+                    return Some(Command::Help);
+                }
+                if event.id == *self.chat.id() {
+                    return Some(Command::Chat);
                 }
                 if event.id == *self.restart.id() {
                     return Some(Command::Restart);
@@ -333,6 +351,15 @@ impl StudentDesktop {
                     }
                     Command::Show | Command::Settings if !presenting => {
                         self.settings_requested = true;
+                    }
+                    Command::Help | Command::Chat => {
+                        if let Some(tools) = self.tools.as_mut() {
+                            tools.compose(if command == Command::Help {
+                                "help"
+                            } else {
+                                "chat"
+                            });
+                        }
                     }
                     _ => {}
                 }

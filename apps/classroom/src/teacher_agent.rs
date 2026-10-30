@@ -724,6 +724,9 @@ pub(super) fn run(
                 if let Some(command) = tray.poll() {
                     match command {
                         super::desktop_tray::Command::Exit => break,
+                        // Help and chat are Student-only tray items.
+                        super::desktop_tray::Command::Help | super::desktop_tray::Command::Chat => {
+                        }
                         super::desktop_tray::Command::Restart => {
                             restart_requested = true;
                             break;
@@ -1364,7 +1367,13 @@ pub(super) fn run(
                             None => Err("Missing enabled flag"),
                         }
                     }
+                    "tool_help_clear" => {
+                        tools_hub.clear_help(&command.selected);
+                        Ok(())
+                    }
                     "tool_message"
+                    | "tool_chat"
+                    | "tool_register"
                     | "tool_file"
                     | "tool_update"
                     | "tool_launch"
@@ -1471,6 +1480,10 @@ pub(super) fn run(
                                 "app_policy"
                             } else if command.action == "tool_copilot_policy" {
                                 "copilot_policy"
+                            } else if command.action == "tool_chat" {
+                                "chat"
+                            } else if command.action == "tool_register" {
+                                "register"
                             } else {
                                 "message"
                             },

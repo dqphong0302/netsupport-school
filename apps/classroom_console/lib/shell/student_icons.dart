@@ -8,7 +8,8 @@ enum IconStyle {
   large('Biểu tượng lớn'),
   small('Biểu tượng nhỏ'),
   list('Danh sách'),
-  details('Chi tiết');
+  details('Chi tiết'),
+  layout('Sơ đồ phòng');
 
   const IconStyle(this.label);
   final String label;
@@ -124,6 +125,9 @@ class StudentIconView extends StatelessWidget {
       ),
     );
   }
+
+  /// One large icon with its interactions, for the classroom layout.
+  Widget icon(Map<String, dynamic> r) => _item(r, small: false);
 
   Widget _interactive(Map<String, dynamic> r, Widget child) {
     final id = '${r['id']}';

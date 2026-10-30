@@ -81,6 +81,7 @@ flutter:
     - assets/student/sizes/48/
     - assets/student/sizes/64/
     - assets/empty/
+    - assets/layout/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

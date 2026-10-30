@@ -139,6 +139,7 @@ extension _ConsoleShell on _ConsoleState {
                 'reboot' => 'Khởi động lại…',
                 'shutdown' => 'Tắt máy…',
                 'lock' => 'Khóa màn hình…',
+                'blank' => 'Tắt màn hình (Blank)',
                 'unlock' => 'Mở khóa màn hình',
                 'clipboard_block' => 'Chặn clipboard (chế độ thi)',
                 _ => 'Cho phép clipboard',
@@ -148,6 +149,7 @@ extension _ConsoleShell on _ConsoleState {
                 'reboot' => ShellAssets.menu('mi_reboot'),
                 'shutdown' => ShellAssets.menu('mi_power_off'),
                 'lock' => ShellAssets.toolbar('tb_lock'),
+                'blank' => ShellAssets.toolbar('tb_blank_all'),
                 'unlock' => ShellAssets.toolbar('tb_unlock'),
                 _ => ShellAssets.menu('mi_clipboard'),
               },
@@ -273,6 +275,14 @@ extension _ConsoleShell on _ConsoleState {
             ? () => powerAction('unlock')
             : null,
       ),
+      ToolButton(
+        id: 'blank',
+        icon: ShellAssets.toolbar('tb_blank_all'),
+        label: 'Tắt\nmàn hình',
+        tooltip: 'Tắt màn hình học viên (đen hoàn toàn); Mở khóa để bật lại',
+        badge: blankedIds.length,
+        onPressed: s.toolsEnabled ? () => powerAction('blank') : null,
+      ),
       null,
       ToolButton(
         id: 'web',
@@ -365,6 +375,11 @@ extension _ConsoleShell on _ConsoleState {
             onPressed: s.toolsEnabled ? sendClassMessage : null,
           ),
           ToolEntry(
+            'Chat…',
+            icon: ShellAssets.menu('mi_chat'),
+            onPressed: agent.connected ? openChat : null,
+          ),
+          ToolEntry(
             toolActivity.unread == 0
                 ? 'Phản hồi của học viên'
                 : 'Phản hồi của học viên (${toolActivity.unread} mới)',
@@ -372,6 +387,41 @@ extension _ConsoleShell on _ConsoleState {
             onPressed: () => showRepliesDialog(context, toolActivity),
           ),
         ],
+      ),
+      ToolButton(
+        id: 'help',
+        icon: ShellAssets.toolbar('tb_help_requests'),
+        label: 'Giơ\ntay',
+        tooltip: 'Học viên đang yêu cầu trợ giúp',
+        badge: helpRequests(agent).length,
+        onPressed: agent.connected
+            ? () => showHelpRequests(context, agent, onView: inspect)
+            : null,
+      ),
+      ToolButton(
+        id: 'register',
+        icon: ShellAssets.toolbar('tb_student_register'),
+        label: 'Điểm\ndanh',
+        tooltip: 'Yêu cầu học viên nhập họ tên, xem danh sách điểm danh',
+        entries: [
+          ToolEntry(
+            'Yêu cầu học viên điểm danh',
+            onPressed: s.toolsEnabled
+                ? () => takeRegister(context, agent, toolRecipients)
+                : null,
+          ),
+          ToolEntry(
+            'Danh sách điểm danh…',
+            onPressed: () => showRegister(context, agent),
+          ),
+        ],
+      ),
+      ToolButton(
+        id: 'scan',
+        icon: ShellAssets.toolbar('tb_scan'),
+        label: 'Quét\nmàn hình',
+        tooltip: 'Xem lần lượt màn hình các máy (Scan)',
+        onPressed: s.online > 0 ? openScan : null,
       ),
       ToolButton(
         id: 'monitor',
@@ -521,6 +571,52 @@ extension _ConsoleShell on _ConsoleState {
           onPressed: s.toolsEnabled ? openWebsite : null,
         ),
       ]),
+      ShellMenu('Nhóm', groupMenu()),
+      ShellMenu('Bố cục', [
+        ToolEntry(
+          'Hiện sơ đồ phòng',
+          checked: mode == ShellMode.normal && iconStyle == IconStyle.layout,
+          onPressed: () {
+            setMode(ShellMode.normal);
+            setIconStyle(IconStyle.layout);
+          },
+        ),
+        ToolEntry(
+          'Khóa bố cục',
+          checked: layoutLocked,
+          onPressed: () {
+            rebuild(() => layoutLocked = !layoutLocked);
+            agent.savePreferences({'layout_locked': layoutLocked});
+          },
+        ),
+        ToolEntry(
+          'Ảnh nền',
+          children: [
+            for (final (path, label) in const [
+              (null, 'Không có'),
+              ('assets/layout/layout_bg_classroom.png', 'Phòng học'),
+              ('assets/layout/layout_bg_lab.png', 'Phòng máy'),
+            ])
+              ToolEntry(
+                label,
+                checked: layoutBackground == path,
+                onPressed: () {
+                  rebuild(() => layoutBackground = path);
+                  agent.savePreferences({'layout_background': path});
+                },
+              ),
+          ],
+        ),
+        ToolEntry(
+          'Xếp lại tự động',
+          onPressed: layoutPositions.isEmpty || layoutLocked
+              ? null
+              : () {
+                  rebuild(layoutPositions.clear);
+                  agent.savePreferences({'layout_positions': {}});
+                },
+        ),
+      ]),
       ShellMenu('Xem', [
         for (final m in ShellMode.values)
           ToolEntry(m.label, checked: m == mode, onPressed: () => setMode(m)),
@@ -597,16 +693,25 @@ extension _ConsoleShell on _ConsoleState {
     final online = r['online'] == true;
     final live = liveOf(r);
     return StudentLook(
-      label: primaryLabel(r),
+      label: registeredNames(agent)[id] ?? primaryLabel(r),
       avatar: online ? 'student_online' : 'student_offline',
       badges: [
-        if (lockedIds.contains(id)) 'badge_locked',
+        if (helpRequests(agent).any((h) => h.$1 == id)) 'badge_help',
+        if (blankedIds.contains(id))
+          'badge_blank'
+        else if (lockedIds.contains(id))
+          'badge_locked',
         if (agent.state['source_id'] == id) 'badge_showing',
         if (studentIsRecording(tools, id)) 'badge_recording',
         if (restrictedStudents(agent).containsKey(id)) 'badge_web_blocked',
         if (appsBlockedStudents(agent).contains(id)) 'badge_app_blocked',
       ],
-      details: ['${r['ip']}', online ? 'Online' : 'Offline', liveText(live)],
+      details: [
+        registeredNames(agent)[id] ?? '',
+        '${r['ip']}',
+        online ? 'Online' : 'Offline',
+        liveText(live),
+      ],
     );
   }
 
@@ -644,7 +749,7 @@ extension _ConsoleShell on _ConsoleState {
         ),
       );
     } else if (mode == ShellMode.normal) {
-      content = StudentIconView(
+      final icons = StudentIconView(
         rows: s.rows,
         style: iconStyle,
         selected: selected,
@@ -656,8 +761,32 @@ extension _ConsoleShell on _ConsoleState {
         onMenu: collectMenu,
         onClear: () => rebuild(selected.clear),
         thumbnail: (r) => agent.images[r['id']] == null ? null : image(r),
-        detailHeaders: const ['Địa chỉ IP', 'Trạng thái', 'Đang dùng'],
+        detailHeaders: const [
+          'Tên đăng ký',
+          'Địa chỉ IP',
+          'Trạng thái',
+          'Đang dùng',
+        ],
       );
+      content = iconStyle != IconStyle.layout
+          ? icons
+          : ClassroomLayoutView(
+              rows: s.rows,
+              icons: icons,
+              positions: layoutPositions,
+              locked: layoutLocked,
+              background: layoutBackground,
+              onClear: () => rebuild(selected.clear),
+              onMoved: (id, at) {
+                rebuild(() => layoutPositions[id] = at);
+                agent.savePreferences({
+                  'layout_positions': {
+                    for (final e in layoutPositions.entries)
+                      e.key: [e.value.dx, e.value.dy],
+                  },
+                });
+              },
+            );
     } else {
       content = Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -741,7 +870,7 @@ extension _ConsoleShell on _ConsoleState {
         Text('${s.online}/${agent.students.length} học viên kết nối'),
         Text(
           selected.isEmpty
-              ? 'Tất cả : ${agent.students.length}'
+              ? '${currentGroup?.name ?? 'Tất cả'} : ${s.rows.length}'
               : 'Đã chọn : ${selected.length}',
         ),
       ],
@@ -820,5 +949,153 @@ extension _ConsoleShell on _ConsoleState {
         ),
       ],
     );
+  }
+
+  Set<String> get blankedIds => {
+    for (final id
+        in ((agent.state['tools'] as Map? ?? const {})['blanked'] as List? ??
+            const []))
+      '$id',
+  };
+
+  /// Who a command goes to, in words, for dialog subtitles.
+  String get audienceText {
+    final n = toolRecipients.length;
+    if (selected.isNotEmpty) return '$n máy đã chọn';
+    final g = currentGroup;
+    return g == null
+        ? 'cả lớp ($n máy online)'
+        : 'nhóm ${g.name} ($n máy online)';
+  }
+
+  void openChat() => showChat(
+    context,
+    agent,
+    recipients: () => toolRecipients,
+    audience: audienceText,
+  );
+
+  void openScan() => showScan(
+    context,
+    agent,
+    ids: [
+      for (final r in agent.students)
+        if (r['online'] == true && inGroup(r)) '${r['id']}',
+    ],
+    title: 'Scan ${currentGroup?.name ?? 'cả lớp'}',
+    onView: inspect,
+  );
+
+  Widget shellGroupBar() => ShellGroupBar(
+    groups: [
+      ShellGroup('all', 'Tất cả', agent.students.length),
+      for (final g in groups) ShellGroup(g.id, g.name, g.members.length),
+    ],
+    current: currentGroup == null ? 'all' : group,
+    onSelect: (id) => rebuild(() {
+      group = id;
+      selected.clear();
+    }),
+    trailing: shellSearch(),
+  );
+
+  void saveGroups() =>
+      agent.savePreferences({'groups': groupsToPreferences(groups)});
+
+  void updateGroup(String id, StudentGroup Function(StudentGroup) change) {
+    rebuild(
+      () => groups = [for (final x in groups) x.id == id ? change(x) : x],
+    );
+    saveGroups();
+  }
+
+  List<ToolEntry> groupMenu() {
+    final g = currentGroup;
+    return [
+      ToolEntry(
+        'Tạo nhóm từ máy đã chọn…',
+        onPressed: selected.isEmpty
+            ? null
+            : () async {
+                final members = {...selected};
+                final name = await askGroupName(context, 'Tạo nhóm mới');
+                if (name == null) return;
+                final created = StudentGroup(newGroupId(groups), name, members);
+                rebuild(() {
+                  groups = [...groups, created];
+                  group = created.id;
+                  selected.clear();
+                });
+                saveGroups();
+              },
+      ),
+      ToolEntry(
+        'Thêm máy đã chọn vào nhóm',
+        children: [
+          for (final other in groups)
+            ToolEntry(
+              other.name,
+              onPressed: selected.isEmpty
+                  ? null
+                  : () => updateGroup(
+                      other.id,
+                      (x) => x.copyWith(members: {...x.members, ...selected}),
+                    ),
+            ),
+        ],
+      ),
+      ToolEntry(
+        'Bớt máy đã chọn khỏi nhóm này',
+        onPressed: g == null || selected.isEmpty
+            ? null
+            : () {
+                final removed = {...selected};
+                rebuild(selected.clear);
+                updateGroup(
+                  g.id,
+                  (x) => x.copyWith(members: x.members.difference(removed)),
+                );
+              },
+      ),
+      const ToolEntry.divider(),
+      ToolEntry(
+        'Đổi tên nhóm…',
+        onPressed: g == null
+            ? null
+            : () async {
+                final name = await askGroupName(
+                  context,
+                  'Đổi tên nhóm',
+                  g.name,
+                );
+                if (name != null) {
+                  updateGroup(g.id, (x) => x.copyWith(name: name));
+                }
+              },
+      ),
+      ToolEntry(
+        'Xoá nhóm',
+        onPressed: g == null
+            ? null
+            : () {
+                rebuild(() {
+                  groups = [
+                    for (final x in groups)
+                      if (x.id != g.id) x,
+                  ];
+                  group = 'all';
+                });
+                saveGroups();
+              },
+      ),
+      const ToolEntry.divider(),
+      ToolEntry(
+        g == null ? 'Scan cả lớp…' : 'Scan nhóm ${g.name}…',
+        icon: ShellAssets.toolbar('tb_scan'),
+        onPressed: agent.students.any((r) => r['online'] == true)
+            ? openScan
+            : null,
+      ),
+    ];
   }
 }

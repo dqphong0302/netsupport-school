@@ -1,3 +1,26 @@
+## 2026-10-30 — Batch 2: groups, layout, Scan, Blank, help, chat, register
+
+Plan: docs/35_BATCH2_CLASS_PLAN.md.
+
+- Teacher only: Student groups (tabs, Nhóm menu, commands go to the open
+  group), classroom layout view with drag, lock, background and auto
+  arrange (positions saved per Student ID), Scan window (1/2/4 screens,
+  previous / auto / next, 3–30 s).
+- Blank: new power op `blank`; Student shows a solid black lock screen;
+  Teacher tracks `blanked`; Unlock lifts both. Gated on capability `blank`.
+- Student → Teacher `student_note` (help, help_cancel, chat). Teacher puts
+  `{"notes":1}` in the tools handshake ack and Students send notes only
+  then, so old Teachers never see the new packet. Student tray: Request
+  help…, Message teacher…, using the existing message popup.
+- Teacher → Student jobs `chat` and `register` (gated on capability
+  `notes`); replies land in the chat log and the register; registered names
+  replace computer names in the icon view; register copies as CSV.
+- Tests: Rust workspace passes (5 new hub tests); Flutter 174/174 pass
+  (7 new widget tests). Fixed a disposed-controller crash in the group name
+  dialog found by the tests.
+- Not verified: Windows Student build (Win32 lock-thread code edited but not
+  compiled here), a live Teacher + Student session, the tray items.
+
 ## 2026-10-30 — Batch 1: Linux removed, v11-style Teacher shell
 
 Plan: docs/34_BATCH1_SHELL_PLAN.md.
