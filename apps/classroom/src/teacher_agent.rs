@@ -1402,8 +1402,7 @@ pub(super) fn run(
                             let caps = tools_hub.snapshot()["capabilities"].clone();
                             let mut skipped = Vec::new();
                             recipients.retain(|id| {
-                                // App control needs no elevated Guard service on Ubuntu
-                                // (user-level enforcement), so `apps` alone qualifies.
+                                // A Student advertising `apps`/`vscode` enforces them itself.
                                 if (command.action == "tool_app_policy" && caps[id]["apps"] == 1)
                                     || (command.action == "tool_vscode_policy" && caps[id]["vscode"] == 1)
                                     || (caps[id]["guard"] == 1

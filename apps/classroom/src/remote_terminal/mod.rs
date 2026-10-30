@@ -8,7 +8,7 @@ mod wire;
 pub mod worker;
 
 pub fn available() -> bool {
-    cfg!(any(windows, target_os = "macos", target_os = "linux"))
+    cfg!(any(windows, target_os = "macos"))
 }
 
 pub struct Worker {
@@ -45,7 +45,7 @@ pub fn start(
     compatibility: bool,
     authorization: &str,
 ) -> anyhow::Result<Worker> {
-    // Capability is advertised as unavailable on this platform (e.g. Ubuntu):
+    // Capability is advertised as unavailable on this platform:
     // never spawn a shell just because a Teacher sent the request.
     anyhow::ensure!(
         available(),

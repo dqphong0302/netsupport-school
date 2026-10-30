@@ -2121,7 +2121,7 @@ pub fn student(
                     capabilities["activity"] = json!(u8::from(cfg!(windows)));
                     capabilities["vscode"] = json!(u8::from(super::vscode_control::supported()));
                     capabilities["vscode_list"] =
-                        json!(u8::from(cfg!(any(windows, target_os = "macos", target_os = "linux"))));
+                        json!(u8::from(cfg!(any(windows, target_os = "macos"))));
                     capabilities["vscode_blocked"] =
                         json!(u8::from(super::vscode_control::is_applied()));
                     capabilities["apps"] = json!(u8::from(super::app_control::supported()));
@@ -2132,10 +2132,10 @@ pub fn student(
                         json!(u8::from(crate::monitoring_badge::supported()));
                     capabilities["badge_enabled"] = json!(inbox.badge.lock().unwrap().enabled);
                     capabilities["screenshot"] =
-                        json!(u8::from(cfg!(any(windows, target_os = "macos", target_os = "linux"))));
+                        json!(u8::from(cfg!(any(windows, target_os = "macos"))));
                     capabilities["recording"] = json!(u8::from(cfg!(windows)));
                     capabilities["website"] =
-                        json!(u8::from(cfg!(any(windows, target_os = "macos", target_os = "linux"))));
+                        json!(u8::from(cfg!(any(windows, target_os = "macos"))));
                     capabilities["terminal"] = json!(u8::from(crate::remote_terminal::available()));
                     hello.text = capabilities.to_string();
                     send(&mut s, &hello)?;
@@ -2366,10 +2366,10 @@ pub fn student(
                                     };
                                 }
                             }
-                            // Capabilities advertise these as unavailable off Windows/macOS
-                            // (e.g. Ubuntu): enforce that here, not only in the Teacher UI.
+                            // Capabilities advertise these as unavailable off Windows/macOS:
+                            // enforce that here, not only in the Teacher UI.
                             "launch" | "website" | "power"
-                                if !cfg!(any(windows, target_os = "macos", target_os = "linux")) =>
+                                if !cfg!(any(windows, target_os = "macos")) =>
                             {
                                 inbox.event(
                                     &p.id,

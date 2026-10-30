@@ -257,8 +257,8 @@ Windows Student tray không có Exit/Restart. Xem
 [hướng dẫn bootstrap LAN](docs/20_LAN_STUDENT_BOOTSTRAP.md) và các giới hạn cổng80,
 package/debug và process protection.
 
-## Ubuntu Student (development)
+## Nền tảng hỗ trợ
 
-Ubuntu Student nhận H.264 bằng backend Linux riêng, dùng Xorg hoặc XWayland.
-Xem [phạm vi, build, chạy và trạng thái kiểm chứng](docs/28_UBUNTU_STUDENT.md).
-Ubuntu Teacher và các backend điều khiển/capture Linux chưa được triển khai.
+Teacher: Windows 10/11 x64 và macOS. Student: Windows 7 SP1 x64, Windows 10/11 x64
+(macOS chỉ để thử nghiệm). Backend Linux đã được gỡ ngày 2026-10-30; xem
+[kế hoạch làm mới theo NetSupport School v11](docs/32_NETSUPPORT_V11_REBUILD_PLAN.md).

@@ -118,19 +118,13 @@ use renderer_macos::NativeRenderer as PlatformRenderer;
 #[cfg(windows)]
 use renderer_windows::NativeRenderer as PlatformRenderer;
 
-#[cfg(target_os = "linux")]
-use capture_linux::LinuxCapture as PlatformCapture;
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use capture_windows_dxgi::DxgiCapture as PlatformCapture;
-#[cfg(target_os = "linux")]
-use codec_linux::{LinuxH264Decoder as PlatformH264Decoder, LinuxH264Encoder as PlatformH264Encoder};
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use codec_windows_mf::MfH264Decoder as PlatformH264Decoder;
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use codec_windows_mf::{MediaFoundationRuntime, MfH264Encoder as PlatformH264Encoder};
-#[cfg(target_os = "linux")]
-use renderer_linux::NativeRenderer as PlatformRenderer;
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use renderer_windows::NativeRenderer as PlatformRenderer;
 
 #[derive(Debug, Parser)]
@@ -309,22 +303,6 @@ fn main() -> Result<()> {
     }
     if let Some(result) = macos_permissions::early_operation() {
         return result;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let mut args = std::env::args_os().skip(1);
-        if args.next().is_some_and(|v| v == "--guard-helper") {
-            // Root systemd service: `--guard-helper --allow-uid <desktop uid>`.
-            let uid = match (args.next(), args.next()) {
-                (Some(flag), Some(uid)) if flag == "--allow-uid" => uid
-                    .to_str()
-                    .and_then(|s| s.parse::<u32>().ok())
-                    .context("--allow-uid needs a numeric user id")?,
-                _ => anyhow::bail!("usage: --guard-helper --allow-uid <uid>"),
-            };
-            tracing_subscriber::fmt().with_writer(std::io::stderr).init();
-            return guard::linux::helper_main(uid);
-        }
     }
     if env!("CARGO_BIN_NAME") == "ClassroomGuardService" {
         return guard_service::main();
@@ -626,11 +604,6 @@ async fn run(
     }
 
     let role = choose_role(&config.app.role)?;
-    #[cfg(target_os = "linux")]
-    anyhow::ensure!(
-        role == Role::Student,
-        "Ubuntu currently supports Student receive/presentation only; Teacher is unavailable"
-    );
     match role {
         Role::Teacher => {
             if cli.student_connect_delay_ms != 0 {
@@ -863,7 +836,7 @@ fn run_local_media_benchmark(
     display_index: u32,
     video: &classroom_config::VideoConfig,
 ) -> Result<()> {
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(target_os = "macos"))]
     let runtime = MediaFoundationRuntime::new().context("failed to initialize media runtime")?;
     let mut capture = PlatformCapture::new();
     capture
@@ -884,16 +857,16 @@ fn run_local_media_benchmark(
         bitrate: video.target_bitrate_kbps.saturating_mul(1_000),
         keyframe_interval_frames: video.max_fps.saturating_mul(video.keyframe_interval_ms) / 1_000,
     };
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(target_os = "macos"))]
     let mut encoder = PlatformH264Encoder::new(&runtime, codec_config)
         .context("failed to initialize native H.264 encoder")?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     let mut encoder = PlatformH264Encoder::new(codec_config)
         .context("failed to initialize native H.264 encoder")?;
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(target_os = "macos"))]
     let mut decoder = PlatformH264Decoder::new(&runtime, codec_config)
         .context("failed to initialize native H.264 decoder")?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     let mut decoder = PlatformH264Decoder::new(codec_config)
         .context("failed to initialize native H.264 decoder")?;
     let mut renderer = PlatformRenderer::new(output_width, output_height, "Classroom M2 preview")
@@ -1331,12 +1304,12 @@ fn run_teacher_media_inner(
     stream_id: u64,
     cancelled: &AtomicBool,
 ) -> Result<TeacherMediaSummary> {
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(target_os = "macos"))]
     let runtime = MediaFoundationRuntime::new().context("failed to initialize media runtime")?;
     let mut codec_config = h264_config(&config.video);
     (codec_config.width, codec_config.height) = output_dimensions;
     let video_codec = stream_profile::session_codec(&config.video);
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(target_os = "macos"))]
     let mut encoder = {
         anyhow::ensure!(
             video_codec == media_core::VideoCodec::H264,
@@ -1345,7 +1318,7 @@ fn run_teacher_media_inner(
         PlatformH264Encoder::new(&runtime, codec_config)
             .context("failed to initialize native H.264 encoder")?
     };
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     let mut encoder = PlatformH264Encoder::with_codec(codec_config, video_codec)
         .with_context(|| format!("failed to initialize native {video_codec} encoder"))?;
     encoder.request_keyframe()?;
@@ -2182,9 +2155,8 @@ async fn run_student_media(
         std::sync::Arc::clone(&presenting),
     );
     let mut restart_requested = false;
-    // Thumbnails on Linux come from Mutter ScreenCast (see capture-linux).
     let monitor =
-        (cfg!(any(windows, target_os = "macos", target_os = "linux")) && config.monitoring.enabled).then(|| {
+        (cfg!(any(windows, target_os = "macos")) && config.monitoring.enabled).then(|| {
             monitoring::student(
                 SocketAddrV4::new(teacher_ip, config.network.control_port + 1),
                 registration.instance_id.clone(),
@@ -2739,11 +2711,11 @@ fn run_student_receiver(
             .saturating_mul(config.video.keyframe_interval_ms)
             / 1_000,
     };
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(target_os = "macos"))]
     let runtime = MediaFoundationRuntime::new().context("failed to initialize media runtime")?;
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(target_os = "macos"))]
     let mut decoder = PlatformH264Decoder::new(&runtime, codec_config)?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     let mut decoder = PlatformH264Decoder::with_codec(codec_config, video_codec)?;
     info!(codec = %video_codec, max_fps = presentation.max_fps, "receiver codec selected");
     socket.set_read_timeout(Some(Duration::from_millis(5)))?;
@@ -4027,6 +3999,3 @@ mod saved_settings_tests {
         assert!(!text.contains("unset"));
     }
 }
-
-#[cfg(all(test, target_os = "linux"))]
-mod linux_student_smoke;

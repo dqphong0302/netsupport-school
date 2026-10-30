@@ -115,8 +115,7 @@ mod native {
 #[cfg(any(windows, target_os = "macos"))]
 pub use native::DesktopTray;
 
-// Linux receive-only milestone has no tray dependency (GTK/AppIndicator).
-// CLI configuration remains available and the Student host owns its event pump.
+// Other platforms have no tray; the Student host owns its event pump.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub struct DesktopTray;
 #[cfg(not(any(windows, target_os = "macos")))]

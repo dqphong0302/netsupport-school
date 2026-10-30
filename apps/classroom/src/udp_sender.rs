@@ -147,8 +147,6 @@ fn is_transient_backpressure(error: &io::Error) -> bool {
         Some(55) => true, // ENOBUFS
         #[cfg(target_os = "freebsd")]
         Some(55) => true, // ENOBUFS
-        #[cfg(target_os = "linux")]
-        Some(105) => true, // ENOBUFS
         #[cfg(target_os = "windows")]
         Some(10055) => true, // WSAENOBUFS
         _ => false,
