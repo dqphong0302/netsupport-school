@@ -89,6 +89,8 @@ mod text_editor;
 mod udp_ingress;
 mod udp_sender;
 mod vscode_control;
+#[cfg(windows)]
+mod win_compat;
 use process_metrics::ProcessMetrics;
 use quality::{QualityController, ReceiverMediaReport};
 use student_presentation::StudentPresentation;
@@ -280,6 +282,8 @@ enum RestartRequest {
 }
 
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    win_compat::legacy_process_dpi_awareness();
     #[cfg(windows)]
     if let Some(result) = classroom_tools::recording::early_operation() {
         return result;

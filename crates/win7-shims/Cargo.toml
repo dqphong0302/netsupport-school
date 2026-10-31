@@ -1,0 +1,15 @@
+[package]
+name = "win7-shims"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+description = "Stand-in DLLs that let ClassroomStudent.exe load on Windows 7"
+
+[lib]
+name = "win7_shims"
+crate-type = ["cdylib"]
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

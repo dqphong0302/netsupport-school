@@ -370,29 +370,15 @@ impl ControlDisplay {
         }
         #[cfg(windows)]
         {
-            use windows::Win32::{
-                Graphics::Gdi::{GetMonitorInfoW, MONITORINFO},
-                UI::HiDpi::{
-                    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-                },
-            };
+            use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
             let mut info = MONITORINFO {
                 cbSize: u32::try_from(std::mem::size_of::<MONITORINFO>())?,
                 ..Default::default()
             };
+            // Physical pixels; the scope restores this thread's DPI context.
+            let _dpi = crate::win_compat::ThreadDpiScope::per_monitor();
             // SAFETY: borrowed OS monitor handle, correctly sized output struct.
-            // Always restore this thread's DPI context before returning errors.
-            let ok = unsafe {
-                let previous =
-                    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-                anyhow::ensure!(
-                    !previous.0.is_null(),
-                    "Cannot query physical input geometry"
-                );
-                let ok = GetMonitorInfoW(self.monitor, &raw mut info).as_bool();
-                SetThreadDpiAwarenessContext(previous);
-                ok
-            };
+            let ok = unsafe { GetMonitorInfoW(self.monitor, &raw mut info).as_bool() };
             anyhow::ensure!(ok, "Control display unavailable");
             let r = info.rcMonitor;
             let bounds = [
@@ -433,7 +419,6 @@ fn desktop_position(bounds: [f64; 4], x: f64, y: f64) -> Result<(i32, i32)> {
 #[cfg(windows)]
 fn move_windows(x: i32, y: i32) -> Result<()> {
     use windows::Win32::UI::{
-        HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
         Input::KeyboardAndMouse::{
             SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE,
             MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
@@ -443,22 +428,17 @@ fn move_windows(x: i32, y: i32) -> Result<()> {
             SM_YVIRTUALSCREEN,
         },
     };
-    // SAFETY: temporarily query physical virtual-desktop metrics on this input
-    // owner's thread, restore its previous DPI context before any return.
+    // Physical virtual-desktop metrics on this input owner's thread; the
+    // scope restores its previous DPI context.
+    let _dpi = crate::win_compat::ThreadDpiScope::per_monitor();
+    // SAFETY: plain metric queries.
     let (left, top, width, height) = unsafe {
-        let previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        anyhow::ensure!(
-            !previous.0.is_null(),
-            "Cannot query physical input geometry"
-        );
-        let rect = (
+        (
             GetSystemMetrics(SM_XVIRTUALSCREEN),
             GetSystemMetrics(SM_YVIRTUALSCREEN),
             GetSystemMetrics(SM_CXVIRTUALSCREEN),
             GetSystemMetrics(SM_CYVIRTUALSCREEN),
-        );
-        SetThreadDpiAwarenessContext(previous);
-        rect
+        )
     };
     anyhow::ensure!(width > 1 && height > 1, "Invalid virtual desktop geometry");
     let normalized = |value: i32, origin: i32, extent: i32| -> i32 {

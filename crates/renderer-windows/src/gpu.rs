@@ -9,8 +9,7 @@ use windows::{
         Foundation::{HMODULE, HWND},
         Graphics::{
             Direct3D::{
-                Fxc::D3DCompile, ID3DBlob, ID3DInclude, D3D_DRIVER_TYPE_HARDWARE,
-                D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_11_0,
+                ID3DBlob, D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_11_0,
                 D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
             },
             Direct3D11::{
@@ -525,26 +524,72 @@ fn make_samplers(device: &ID3D11Device) -> Result<(ID3D11SamplerState, ID3D11Sam
     }
 }
 
+type D3DCompileFn = unsafe extern "system" fn(
+    *const core::ffi::c_void,
+    usize,
+    PCSTR,
+    *const core::ffi::c_void,
+    *const core::ffi::c_void,
+    PCSTR,
+    PCSTR,
+    u32,
+    u32,
+    *mut *mut core::ffi::c_void,
+    *mut *mut core::ffi::c_void,
+) -> windows::core::HRESULT;
+
+/// `D3DCompile`, looked up at run time: Windows 7 ships no d3dcompiler_47.dll
+/// unless it is installed or placed beside the executable, and a static
+/// import would stop the whole program from starting.
+fn d3d_compile() -> Result<D3DCompileFn> {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    static COMPILER: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let address = COMPILER.get_or_init(|| {
+        [
+            windows::core::w!("d3dcompiler_47.dll"),
+            windows::core::w!("d3dcompiler_43.dll"),
+        ]
+        .into_iter()
+        .find_map(|dll| {
+            // SAFETY: static NUL-terminated names; the module stays loaded.
+            unsafe {
+                let module = LoadLibraryW(dll).ok()?;
+                GetProcAddress(module, s!("D3DCompile")).map(|f| f as usize)
+            }
+        })
+    });
+    let address = address.ok_or_else(|| {
+        windows::core::Error::new(
+            windows::Win32::Foundation::E_NOTIMPL,
+            "d3dcompiler_47.dll is missing",
+        )
+    })?;
+    // SAFETY: D3DCompile has exactly this signature in every compiler version.
+    Ok(unsafe { std::mem::transmute::<usize, D3DCompileFn>(address) })
+}
+
 fn compile(entry: PCSTR, profile: PCSTR) -> Result<ID3DBlob> {
-    let mut code = None;
+    let d3d_compile = d3d_compile()?;
+    let mut code = ptr::null_mut();
     // SAFETY: shader is static valid UTF-8 HLSL; compiler reads exactly its slice
     // length. No includes or filesystem access; returned blob owns its bytes.
     unsafe {
-        D3DCompile(
+        d3d_compile(
             SHADER.as_ptr().cast(),
             SHADER.len(),
-            None,
-            None,
-            None::<&ID3DInclude>,
+            PCSTR::null(),
+            ptr::null(),
+            ptr::null(),
             entry,
             profile,
             0,
             0,
             ptr::addr_of_mut!(code),
-            None,
-        )?;
+            ptr::null_mut(),
+        )
+        .ok()?;
+        Ok(ID3DBlob::from_raw(code))
     }
-    Ok(code.unwrap())
 }
 
 unsafe fn blob_bytes(blob: &ID3DBlob) -> &[u8] {

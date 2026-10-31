@@ -211,29 +211,9 @@ impl Drop for Native {
     }
 }
 
+// Scope the UI call instead of changing DPI behavior of capture/other windows.
 #[cfg(windows)]
-struct DpiScope(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
-#[cfg(windows)]
-impl DpiScope {
-    fn new() -> Result<Self> {
-        use windows::Win32::UI::HiDpi::{
-            SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        };
-        // Scope the UI call instead of changing DPI behavior of capture/other windows.
-        let previous =
-            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        anyhow::ensure!(!previous.0.is_null(), "Monitoring badge DPI context failed");
-        Ok(Self(previous))
-    }
-}
-#[cfg(windows)]
-impl Drop for DpiScope {
-    fn drop(&mut self) {
-        unsafe {
-            windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(self.0);
-        }
-    }
-}
+use crate::win_compat::ThreadDpiScope as DpiScope;
 #[cfg(windows)]
 struct Native {
     window: minifb::Window,
@@ -247,7 +227,7 @@ struct Native {
 #[cfg(windows)]
 impl Native {
     fn new() -> Result<Self> {
-        let _dpi = DpiScope::new()?;
+        let _dpi = DpiScope::per_monitor();
         let root = std::env::var_os("WINDIR").context("Windows font directory unavailable")?;
         let bytes = std::fs::read(PathBuf::from(root).join("Fonts/seguisb.ttf"))?;
         let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
@@ -287,14 +267,11 @@ impl Native {
         })
     }
     fn draw(&mut self, opacity: f64) -> Result<()> {
-        let _dpi = DpiScope::new()?;
-        use windows::Win32::UI::HiDpi::GetDpiForWindow;
-        // SAFETY: minifb owns this HWND and all calls occur on its UI thread.
-        let dpi = unsafe {
-            GetDpiForWindow(windows::Win32::Foundation::HWND(
-                self.window.get_window_handle() as _,
-            ))
-        };
+        let _dpi = DpiScope::per_monitor();
+        // minifb owns this HWND and all calls occur on its UI thread.
+        let dpi = crate::win_compat::dpi_for_window(windows::Win32::Foundation::HWND(
+            self.window.get_window_handle() as _,
+        ));
         let density = (dpi.max(96) as f32 / 96.0).clamp(1.0, 4.0);
         if self.density != density {
             self.density = density;
