@@ -1384,6 +1384,26 @@ pub(super) fn run(
                                 "Could not send Wake-on-LAN packets"
                             })
                     }
+                    "lesson_set" => tools_hub
+                        .set_lesson(command.input.get("lesson").filter(|v| !v.is_null()))
+                        .map_err(|e| {
+                            snapshot.error = Some(e.to_string());
+                            "Could not set the lesson"
+                        }),
+                    "reward" => {
+                        let delta = if command.input["clear"] == true {
+                            None
+                        } else {
+                            Some(
+                                command.input["delta"]
+                                    .as_i64()
+                                    .and_then(|d| i32::try_from(d).ok())
+                                    .unwrap_or(1),
+                            )
+                        };
+                        tools_hub.reward(&command.selected, delta);
+                        Ok(())
+                    }
                     "tool_help_clear" => {
                         tools_hub.clear_help(&command.selected);
                         Ok(())

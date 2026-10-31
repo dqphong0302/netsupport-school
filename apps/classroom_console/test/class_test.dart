@@ -2,6 +2,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:classroom_console/main.dart';
+import 'dart:math' as math;
+
 import 'package:classroom_console/agent.dart';
 
 import 'support/shell.dart';
@@ -26,6 +28,15 @@ class ClassAgent extends Agent {
   }) async {
     requests.add((action, selected.toList(), input));
     return {'ok': true, 'job_id': 'job'};
+  }
+
+  @override
+  Future<void> command(
+    String action, [
+    Iterable<String> selected = const [],
+    Map<String, dynamic>? input,
+  ]) async {
+    requests.add((action, selected.toList(), input));
   }
 }
 
@@ -256,6 +267,83 @@ void main() {
       find.textContaining('Đã gửi lệnh bật máy tới 1 máy'),
       findsOneWidget,
     );
+    await settleTimers(tester);
+  });
+
+  testWidgets('lesson: start from the dialog, show the bar, end it', (
+    tester,
+  ) async {
+    final agent = await pump(tester);
+    await openTool(tester, 'lesson');
+    await tester.enterText(
+      find.byKey(const ValueKey('lesson-title')),
+      'Mạng máy tính',
+    );
+    await tester.enterText(find.byKey(const ValueKey('lesson-minutes')), '30');
+    await tester.tap(find.text('Lưu'));
+    await tester.pumpAndSettle();
+    expect(agent.requests.last.$1, 'lesson_set');
+    expect(agent.requests.last.$3?['lesson']['title'], 'Mạng máy tính');
+    expect(agent.requests.last.$3?['lesson']['minutes'], 30);
+    (agent.state['tools'] as Map)['lesson'] = {
+      'title': 'Mạng máy tính',
+      'teacher': 'Cô Lan',
+      'objectives': '',
+      'ends_ms': DateTime.now().millisecondsSinceEpoch + 30 * 60000,
+    };
+    agent.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('lesson-bar')), findsOneWidget);
+    expect(find.text('Còn 30 phút'), findsOneWidget);
+    await tester.tap(find.text('Kết thúc'));
+    await tester.pumpAndSettle();
+    expect(agent.requests.last.$1, 'lesson_set');
+    expect(agent.requests.last.$3?['lesson'], isNull);
+    await settleTimers(tester);
+  });
+
+  testWidgets('reward, random Student and preset messages', (tester) async {
+    final agent = await pump(
+      tester,
+      tools: {
+        'rewards': {'1': 2},
+      },
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Image &&
+            w.image is AssetImage &&
+            (w.image as AssetImage).assetName.endsWith('badge_reward.png'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Máy 3'));
+    await tester.pumpAndSettle();
+    await openTool(tester, 'reward');
+    await tapMenuItem(tester, 'Thưởng 1 sao');
+    expect(agent.requests.last.$1, 'reward');
+    expect(agent.requests.last.$2, ['2']);
+    expect(agent.requests.last.$3?['delta'], 1);
+
+    final state = tester.state(find.byType(Console)) as dynamic;
+    state.random = math.Random(1);
+    await openTool(tester, 'random');
+    final name = tester.widget<Text>(find.byKey(const ValueKey('random-name')));
+    expect(find.text('Đã chọn : 1'), findsOneWidget);
+    await tester.tap(find.text('Đóng').last);
+    await tester.pumpAndSettle();
+    expect(['Máy 1', 'Máy 2', 'Máy 3', 'Máy 4'], contains(name.data));
+
+    await tester.tapAt(const Offset(1300, 600));
+    await tester.pumpAndSettle();
+    await openTool(tester, 'communicate');
+    await tester.tap(find.text('Tin nhắn mẫu'));
+    await tester.pumpAndSettle();
+    await tapMenuItem(tester, 'Còn 5 phút, hãy lưu bài.');
+    expect(agent.requests.last.$1, 'tool_message');
+    expect(agent.requests.last.$2, ['0', '1', '2', '3']);
+    expect(agent.requests.last.$3?['text'], 'Còn 5 phút, hãy lưu bài.');
     await settleTimers(tester);
   });
 

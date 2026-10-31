@@ -80,6 +80,7 @@ mod student_fps_badge;
 mod student_lock;
 mod student_presentation;
 mod student_settings;
+mod student_toolbar;
 mod student_tools_ui;
 mod teacher_agent;
 mod teacher_dashboard;

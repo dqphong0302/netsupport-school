@@ -4,6 +4,7 @@ import 'live_activity.dart';
 import 'ai_sites_dialog.dart';
 import 'evidence_view.dart';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
@@ -38,6 +39,7 @@ import 'teacher_ribbon.dart';
 import 'class/communication.dart';
 import 'class/groups.dart';
 import 'class/layout_view.dart';
+import 'class/lesson.dart';
 import 'class/scan.dart';
 import 'shell/assets.dart';
 import 'shell/group_bar.dart';
@@ -371,6 +373,9 @@ class _ConsoleState extends State<Console> with WindowListener {
   Map<String, Offset> layoutPositions = {};
   bool layoutLocked = false;
   String? layoutBackground;
+
+  /// Random Student picks; tests may replace it with a seeded generator.
+  math.Random random = math.Random();
 
   /// Help requests already announced; the first snapshot is not announced.
   Set<String> seenHelp = {};
@@ -1188,6 +1193,10 @@ class _ConsoleState extends State<Console> with WindowListener {
                   ],
                 ),
               Expanded(child: shellBody(shell)),
+              LessonBar(
+                agent: agent,
+                onEdit: () => showLessonDialog(context, agent),
+              ),
               shellStatus(shell, sourceName),
             ],
           ),

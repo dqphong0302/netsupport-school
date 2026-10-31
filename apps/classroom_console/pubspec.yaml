@@ -74,6 +74,7 @@ flutter:
     - assets/view/
     - assets/tutor_toolbar/
     - assets/brand/
+    - assets/brand/sizes/32/
     - assets/badge/
     - assets/badge/sizes/16/
     - assets/student/

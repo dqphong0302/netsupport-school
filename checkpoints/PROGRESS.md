@@ -1,3 +1,23 @@
+## 2026-10-31 — Batch 4: lesson, Student toolbar, rewards, random pick, presets
+
+Plan: docs/37_BATCH4_LESSON_PLAN.md.
+
+- Hub keeps the lesson (class, teacher, objectives, end time) and reward
+  stars; each Student with capability `toolbar` gets its own `lesson`
+  packet (lesson + its stars) whenever that changes or it reconnects.
+- Student toolbar: thin topmost bar at the top of the screen (lesson,
+  minutes left, stars, Ask for help / Message teacher); hidden while
+  presenting or locked.
+- Teacher: lesson dialog and lesson bar (edit / end), Reward (+1, −1, clear)
+  with a star badge and a Stars column, Random Student, preset messages
+  (send, manage).
+- Tests: Rust workspace (2 new), Flutter 177/177; Windows cross-check and
+  the Win7 import check pass.
+- Not verified: the Student toolbar window on a real screen (built only),
+  a live Teacher + Student session.
+- Deferred: room key / Teacher authentication (all channels; own batch),
+  MSI installer.
+
 ## 2026-10-31 — Batch 3: Student on Windows 7 x64, Wake-on-LAN
 
 Plan and measured import findings: docs/36_BATCH3_WIN7_WOL_PLAN.md.

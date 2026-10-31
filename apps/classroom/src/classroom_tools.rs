@@ -281,6 +281,10 @@ struct State {
     chat: VecDeque<Value>,
     /// What each Student entered when the Teacher took the register.
     register: HashMap<String, Value>,
+    /// Current lesson (class, teacher, objectives, end time) or null.
+    lesson: Value,
+    /// Reward stars per Student for this session.
+    rewards: HashMap<String, u32>,
     /// Students whose clipboard the Teacher is currently clearing on copy.
     clipboard_blocked: std::collections::HashSet<String>,
     /// Internet mode enforced on each Student (absent = open).
@@ -475,6 +479,70 @@ impl Hub {
         }
         info!(student_id = student, kind = %p.status, "Student note received");
         Ok(())
+    }
+    /// Starts, edits (`Some`) or ends (`None`) the lesson shown on Student toolbars.
+    pub fn set_lesson(&self, lesson: Option<&Value>) -> Result<()> {
+        let value = match lesson {
+            None => Value::Null,
+            Some(input) => {
+                let text = |key: &str, max: usize| -> String {
+                    input[key]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(max)
+                        .collect()
+                };
+                let minutes = input["minutes"].as_u64().unwrap_or(0).min(600);
+                let lesson = json!({
+                    "title": text("title", 80),
+                    "teacher": text("teacher", 60),
+                    "objectives": text("objectives", 300),
+                    "ends_ms": if minutes == 0 { 0 } else { unix_ms() + minutes * 60_000 },
+                });
+                anyhow::ensure!(
+                    lesson["title"] != "" || lesson["objectives"] != "",
+                    "Enter a lesson title or objectives"
+                );
+                lesson
+            }
+        };
+        self.0.lock().unwrap().lesson = value;
+        Ok(())
+    }
+    /// Adds (or with a negative `delta` removes) reward stars; `None` clears them.
+    pub fn reward(&self, ids: &[String], delta: Option<i32>) {
+        let mut s = self.0.lock().unwrap();
+        for id in ids {
+            match delta {
+                None => {
+                    s.rewards.remove(id);
+                }
+                Some(delta) => {
+                    let stars = s.rewards.entry(id.clone()).or_default();
+                    *stars = stars.saturating_add_signed(delta).min(999);
+                    if *stars == 0 {
+                        s.rewards.remove(id);
+                    }
+                }
+            }
+        }
+    }
+    /// What one Student's toolbar shows: the lesson plus its own stars.
+    fn toolbar_for(&self, student: &str) -> Value {
+        let s = self.0.lock().unwrap();
+        let stars = s.rewards.get(student).copied().unwrap_or(0);
+        if s.lesson.is_null() && stars == 0 {
+            return Value::Null;
+        }
+        let mut value = if s.lesson.is_null() {
+            json!({})
+        } else {
+            s.lesson.clone()
+        };
+        value["stars"] = json!(stars);
+        value
     }
     /// Removes handled help requests; an empty list clears them all.
     pub fn clear_help(&self, ids: &[String]) {
@@ -681,7 +749,7 @@ impl Hub {
             .iter()
             .map(|(id, (ms, text))| (id.clone(), json!({"ms":ms,"text":text})))
             .collect();
-        json!({"blanked":blanked,"help_requests":help,"chat":s.chat,"register":s.register,"evidence":s.evidence.snapshot(),"activity_live":self.activity_live_snapshot(&s),"recordings":self.recording_snapshot(&s.peers),"hardware":s.hardware.snapshot(&s.peers, &s.capabilities),"monitoring_badges":badges,"connection_popup":self.connection_popup(),"fs_jobs":fs_jobs,"locked":locked,"clipboard_blocked":clipboard_blocked,"vscode_blocked":vscode_blocked,"apps_blocked":apps_blocked,"copilot_blocked":copilot_blocked,"internet":s.internet,"capabilities":s.capabilities,"ready":s.peers.keys().collect::<Vec<_>>(),"jobs":s.jobs.iter().map(|j|json!({"id":j.packet.id,"kind":j.packet.action,"name":j.packet.name,"size":j.packet.size,"text":j.packet.text.chars().take(240).collect::<String>(),"targets":j.targets.iter().map(|(id,t)|json!({"id":id,"status":t.status,"done":t.done,"reply":t.reply,"error":t.error})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+        json!({"blanked":blanked,"help_requests":help,"chat":s.chat,"register":s.register,"lesson":s.lesson,"rewards":s.rewards,"evidence":s.evidence.snapshot(),"activity_live":self.activity_live_snapshot(&s),"recordings":self.recording_snapshot(&s.peers),"hardware":s.hardware.snapshot(&s.peers, &s.capabilities),"monitoring_badges":badges,"connection_popup":self.connection_popup(),"fs_jobs":fs_jobs,"locked":locked,"clipboard_blocked":clipboard_blocked,"vscode_blocked":vscode_blocked,"apps_blocked":apps_blocked,"copilot_blocked":copilot_blocked,"internet":s.internet,"capabilities":s.capabilities,"ready":s.peers.keys().collect::<Vec<_>>(),"jobs":s.jobs.iter().map(|j|json!({"id":j.packet.id,"kind":j.packet.action,"name":j.packet.name,"size":j.packet.size,"text":j.packet.text.chars().take(240).collect::<String>(),"targets":j.targets.iter().map(|(id,t)|json!({"id":id,"status":t.status,"done":t.done,"reply":t.reply,"error":t.error})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
     }
     /// Hashes a staged file off the caller's thread, then offers it to every
     /// recipient that has not been cancelled meanwhile. The hash lets Students
@@ -1622,6 +1690,8 @@ fn serve(
     let mut last_hardware = None;
     let mut last_badge = None;
     let mut last_popup = None;
+    let toolbar_supported = capability.as_ref().is_some_and(|c| c["toolbar"] == 1);
+    let mut last_toolbar: Option<Value> = None;
     let activity_supported = capability.as_ref().is_some_and(|c| c["activity"] == 1);
     let mut last_activity_monitoring = None;
     let mut last_activity_options = None;
@@ -1703,6 +1773,14 @@ fn serve(
                 if let Some(badge) = badge {
                     last_badge = Some(badge.id.clone());
                     send(s, &badge)?;
+                    continue;
+                }
+                let toolbar = hub.toolbar_for(&hello.student);
+                if toolbar_supported && last_toolbar.as_ref() != Some(&toolbar) {
+                    let mut lesson = packet("lesson");
+                    lesson.text = toolbar.to_string();
+                    send(s, &lesson)?;
+                    last_toolbar = Some(toolbar);
                     continue;
                 }
                 let popup = hub.connection_popup();
@@ -1866,6 +1944,8 @@ pub struct Inbox {
     lock_epoch: AtomicU64,
     /// Help requests and chat lines the Student started, waiting to be sent.
     notes: Mutex<VecDeque<ToolPacket>>,
+    /// Lesson and reward stars for the Student toolbar (null: hidden).
+    toolbar: Mutex<Value>,
     last_poll_ms: AtomicU64,
     clipboard_guard: Mutex<Option<super::clipboard_guard::ClipboardGuard>>,
 }
@@ -1939,6 +2019,12 @@ impl Inbox {
             p.text = text.trim().chars().take(MAX_NOTE).collect();
             q.push_back(p);
         }
+    }
+    pub(crate) fn set_toolbar(&self, value: Value) {
+        *self.toolbar.lock().unwrap() = value;
+    }
+    pub(crate) fn toolbar(&self) -> Value {
+        self.toolbar.lock().unwrap().clone()
     }
     pub fn message_epoch(&self) -> u64 {
         self.message_epoch.load(Ordering::Acquire)
@@ -2257,6 +2343,7 @@ pub fn student(
                         }
                     }
                     capabilities["notes"] = json!(1);
+                    capabilities["toolbar"] = json!(1);
                     capabilities["clipboard_blocked"] = json!(u8::from(inbox.clipboard_blocked()));
                     capabilities["hardware"] =
                         json!(u8::from(crate::hardware_control::supported()));
@@ -2634,6 +2721,10 @@ pub fn student(
                                 } else if fs_pending.len() < 4 {
                                     fs_pending.push_back(p);
                                 }
+                            }
+                            "lesson" => {
+                                let value: Value = serde_json::from_str(&p.text)?;
+                                inbox.set_toolbar(value);
                             }
                             "connection_status" => {
                                 anyhow::ensure!(
@@ -3681,6 +3772,31 @@ mod tests {
         complete("unlock");
         assert_eq!(hub.snapshot()["blanked"], json!([]));
         assert_eq!(hub.snapshot()["locked"], json!([]));
+    }
+
+    #[test]
+    fn lesson_and_stars_are_per_student_toolbar_content() {
+        let hub = Hub::default();
+        assert!(hub.toolbar_for("a").is_null());
+        assert!(hub.set_lesson(Some(&json!({"title":"  "}))).is_err());
+        hub.set_lesson(Some(
+            &json!({"title":"Mạng máy tính","teacher":"Cô Lan","minutes":45}),
+        ))
+        .unwrap();
+        hub.reward(&["a".into()], Some(2));
+        hub.reward(&["a".into(), "b".into()], Some(1));
+        hub.reward(&["b".into()], Some(-5));
+        let a = hub.toolbar_for("a");
+        assert_eq!(a["title"], "Mạng máy tính");
+        assert_eq!(a["stars"], 3);
+        assert!(a["ends_ms"].as_u64().unwrap() > unix_ms());
+        assert_eq!(hub.toolbar_for("b")["stars"], 0);
+        hub.set_lesson(None).unwrap();
+        assert_eq!(hub.toolbar_for("a"), json!({"stars":3}));
+        assert!(hub.toolbar_for("b").is_null());
+        hub.reward(&["a".into()], None);
+        assert!(hub.toolbar_for("a").is_null());
+        assert_eq!(hub.snapshot()["rewards"], json!({}));
     }
 
     #[test]

@@ -381,6 +381,21 @@ extension _ConsoleShell on _ConsoleState {
             onPressed: s.toolsEnabled ? sendClassMessage : null,
           ),
           ToolEntry(
+            'Tin nhắn mẫu',
+            children: [
+              for (final preset in presetMessages(agent))
+                ToolEntry(
+                  preset,
+                  onPressed: s.toolsEnabled ? () => sendPreset(preset) : null,
+                ),
+              const ToolEntry.divider(),
+              ToolEntry(
+                'Quản lý tin nhắn mẫu…',
+                onPressed: () => managePresetMessages(context, agent),
+              ),
+            ],
+          ),
+          ToolEntry(
             'Chat…',
             icon: ShellAssets.menu('mi_chat'),
             onPressed: agent.connected ? openChat : null,
@@ -419,6 +434,43 @@ extension _ConsoleShell on _ConsoleState {
           ToolEntry(
             'Danh sách điểm danh…',
             onPressed: () => showRegister(context, agent),
+          ),
+        ],
+      ),
+      ToolButton(
+        id: 'lesson',
+        icon: ShellAssets.toolbar('tb_journal'),
+        label: 'Bài\nhọc',
+        tooltip: 'Thông tin bài học hiện trên thanh công cụ của học viên',
+        active: currentLesson(agent) != null,
+        onPressed: agent.connected
+            ? () => showLessonDialog(context, agent)
+            : null,
+      ),
+      ToolButton(
+        id: 'random',
+        icon: ShellAssets.toolbar('tb_random_student'),
+        label: 'Chọn\nngẫu nhiên',
+        tooltip: 'Chọn ngẫu nhiên một học viên đang online',
+        onPressed: s.online > 0 ? pickRandomStudent : null,
+      ),
+      ToolButton(
+        id: 'reward',
+        icon: 'assets/brand/sizes/32/reward_star.png',
+        label: 'Thưởng',
+        tooltip: 'Thưởng sao cho máy đang chọn',
+        entries: [
+          ToolEntry(
+            'Thưởng 1 sao',
+            onPressed: selected.isEmpty ? null : () => reward({'delta': 1}),
+          ),
+          ToolEntry(
+            'Bớt 1 sao',
+            onPressed: selected.isEmpty ? null : () => reward({'delta': -1}),
+          ),
+          ToolEntry(
+            'Xoá sao của máy đã chọn',
+            onPressed: selected.isEmpty ? null : () => reward({'clear': true}),
           ),
         ],
       ),
@@ -489,6 +541,20 @@ extension _ConsoleShell on _ConsoleState {
     final onlineRows = s.rows.where((r) => r['online'] == true).toList();
     return [
       ShellMenu('Lớp học', [
+        ToolEntry(
+          currentLesson(agent) == null ? 'Bắt đầu bài học…' : 'Sửa bài học…',
+          icon: ShellAssets.toolbar('tb_journal'),
+          onPressed: agent.connected
+              ? () => showLessonDialog(context, agent)
+              : null,
+        ),
+        ToolEntry(
+          'Kết thúc bài học',
+          onPressed: currentLesson(agent) == null
+              ? null
+              : () => agent.request('lesson_set', input: {'lesson': null}),
+        ),
+        const ToolEntry.divider(),
         ...showEntries(s),
         const ToolEntry.divider(),
         ToolEntry(
@@ -706,6 +772,7 @@ extension _ConsoleShell on _ConsoleState {
       avatar: online ? 'student_online' : 'student_offline',
       badges: [
         if (helpRequests(agent).any((h) => h.$1 == id)) 'badge_help',
+        if ((rewardStars(agent)[id] ?? 0) > 0) 'badge_reward',
         if (blankedIds.contains(id))
           'badge_blank'
         else if (lockedIds.contains(id))
@@ -717,6 +784,7 @@ extension _ConsoleShell on _ConsoleState {
       ],
       details: [
         registeredNames(agent)[id] ?? '',
+        '${rewardStars(agent)[id] ?? ''}',
         '${r['ip']}',
         online ? 'Online' : 'Offline',
         liveText(live),
@@ -772,6 +840,7 @@ extension _ConsoleShell on _ConsoleState {
         thumbnail: (r) => agent.images[r['id']] == null ? null : image(r),
         detailHeaders: const [
           'Tên đăng ký',
+          'Sao',
           'Địa chỉ IP',
           'Trạng thái',
           'Đang dùng',
@@ -1150,5 +1219,64 @@ extension _ConsoleShell on _ConsoleState {
         ),
       ),
     );
+  }
+
+  Future<void> reward(Map<String, dynamic> input) =>
+      agent.request('reward', selected: selected.toList(), input: input);
+
+  Future<void> sendPreset(String text) async {
+    final ids = toolRecipients;
+    if (ids.isEmpty) return;
+    await agent.command('tool_message', ids, {
+      'text': text,
+      'allow_reply': true,
+    });
+  }
+
+  /// v11 Random Student [M43]: picks one online Student of the open group,
+  /// selects it and names it.
+  Future<void> pickRandomStudent() async {
+    final pool = [
+      for (final r in agent.students)
+        if (r['online'] == true && inGroup(r)) r,
+    ];
+    if (pool.isEmpty) return;
+    final r = pool[random.nextInt(pool.length)];
+    final id = '${r['id']}';
+    rebuild(() {
+      selected
+        ..clear()
+        ..add(id);
+      anchorId = id;
+    });
+    final again = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Học viên được chọn'),
+        content: Text(
+          registeredNames(agent)[id] ?? '${r['name']}',
+          key: const ValueKey('random-name'),
+          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Chọn lại'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context, false);
+              inspect(r);
+            },
+            child: const Text('Xem máy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Đóng'),
+          ),
+        ],
+      ),
+    );
+    if (again == true && mounted) await pickRandomStudent();
   }
 }
