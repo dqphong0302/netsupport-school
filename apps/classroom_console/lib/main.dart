@@ -41,6 +41,7 @@ import 'class/groups.dart';
 import 'class/layout_view.dart';
 import 'class/lesson.dart';
 import 'class/scan.dart';
+import 'draw/draw_window.dart';
 import 'shell/assets.dart';
 import 'shell/group_bar.dart';
 import 'shell/menu_bar.dart';
@@ -87,6 +88,7 @@ Future<void> main(List<String> args) async {
   final appsIds = agent.option('--apps-ids');
   final hardware = agent.option('--hardware-control') != null;
   final terminalId = agent.option('--terminal-id');
+  final drawMode = agent.option('--draw-mode');
   // Every window process shares the Teacher's store of site icons.
   FaviconCache.instance.bind(agent);
   const lifecycle = MethodChannel('classroom/lifecycle');
@@ -99,7 +101,8 @@ Future<void> main(List<String> args) async {
             vscodeIds != null ||
             hardware ||
             appsIds != null ||
-            terminalId != null)) {
+            terminalId != null ||
+            drawMode != null)) {
       await agent.command('show_console');
     }
   });
@@ -155,7 +158,14 @@ Future<void> main(List<String> args) async {
   final Widget home;
   final Size windowSize, minimumSize;
   final String title;
-  if (hardware) {
+  if (drawMode != null) {
+    home = DrawWindow(annotate: drawMode == 'annotate');
+    windowSize = const Size(1280, 800);
+    minimumSize = const Size(640, 400);
+    title = drawMode == 'annotate'
+        ? 'Classroom · Chú thích'
+        : 'Classroom · Bảng trắng';
+  } else if (hardware) {
     home = HardwareControlWindow(agent: agent);
     windowSize = const Size(1100, 760);
     minimumSize = const Size(820, 560);
@@ -247,7 +257,8 @@ Future<void> main(List<String> args) async {
       vscodeIds != null ||
       appsIds != null ||
       observeId != null ||
-      terminalId != null;
+      terminalId != null ||
+      drawMode != null;
   runApp(
     dependent
         ? MaterialApp(
@@ -263,9 +274,14 @@ Future<void> main(List<String> args) async {
       size: windowSize,
       minimumSize: minimumSize,
       title: title,
-      backgroundColor: Color(0xfff3f5f9),
+      backgroundColor: drawMode == 'annotate'
+          ? Colors.transparent
+          : Color(0xfff3f5f9),
     ),
     () async {
+      if (drawMode != null) {
+        await prepareDrawWindow(annotate: drawMode == 'annotate');
+      }
       if (observeId != null) {
         if (observeBounds != null) {
           // Set the complete native frame before showing; no small-window flash

@@ -638,6 +638,8 @@ pub(super) fn run(
     let mut vscode_windows: Vec<std::process::Child> = Vec::new();
     let mut app_windows: Vec<std::process::Child> = Vec::new();
     let mut hardware_window: Option<std::process::Child> = None;
+    // Whiteboard / annotation window (docs/38_BATCH5_SHOW_PLAN.md).
+    let mut draw_window: Option<(String, std::process::Child)> = None;
     // The class rules set today, kept on disk: they survive a Teacher restart
     // and are pushed to any covered Student that is out of step (late
     // joiners, restarted computers). All of them end with the local day.
@@ -1322,6 +1324,52 @@ pub(super) fn run(
                                 Err(error) => {
                                     snapshot.error = Some(error.to_string());
                                     Err("Could not open Hardware Control")
+                                }
+                            }
+                        } else {
+                            Err("Teacher console executable unavailable")
+                        }
+                    }
+                    "draw_window" => {
+                        let mode = match command.input["mode"].as_str() {
+                            Some("annotate") => "annotate",
+                            _ => "whiteboard",
+                        };
+                        if draw_window
+                            .as_mut()
+                            .is_some_and(|(_, c)| !matches!(c.try_wait(), Ok(None)))
+                        {
+                            draw_window = None;
+                        }
+                        // Another mode replaces the open drawing window.
+                        if let Some((open, child)) = draw_window.as_mut() {
+                            if open != mode {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                draw_window = None;
+                            }
+                        }
+                        if let Some((_, child)) = draw_window.as_ref() {
+                            snapshot.observe_focus.0 = "draw".into();
+                            snapshot.observe_focus.1 += 1;
+                            snapshot.observe_focus.2 = child.id();
+                            publish_due = Instant::now();
+                            Ok(())
+                        } else if let Some(console) = console {
+                            match std::process::Command::new(console)
+                                .arg("--draw-mode")
+                                .arg(mode)
+                                .arg("--ipc-file")
+                                .arg(path)
+                                .spawn()
+                            {
+                                Ok(child) => {
+                                    draw_window = Some((mode.to_owned(), child));
+                                    Ok(())
+                                }
+                                Err(error) => {
+                                    snapshot.error = Some(error.to_string());
+                                    Err("Could not open the drawing window")
                                 }
                             }
                         } else {
@@ -2578,7 +2626,13 @@ pub(super) fn run(
             let _ = child.wait();
         }
     }
-    if let Some(child) = hardware_window.as_mut() {
+    for child in [
+        hardware_window.as_mut(),
+        draw_window.as_mut().map(|(_, c)| c),
+    ]
+    .into_iter()
+    .flatten()
+    {
         if matches!(child.try_wait(), Ok(None)) {
             let _ = child.kill();
             let _ = child.wait();

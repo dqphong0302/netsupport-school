@@ -193,6 +193,17 @@ extension _ConsoleShell on _ConsoleState {
       ),
     const ToolEntry.divider(),
     ToolEntry(
+      'Bảng trắng',
+      icon: ShellAssets.toolbar('tb_whiteboard'),
+      onPressed: agent.connected ? () => openDrawWindow('whiteboard') : null,
+    ),
+    ToolEntry(
+      'Vẽ chú thích lên màn hình',
+      icon: ShellAssets.view('view_annotate'),
+      onPressed: agent.connected ? () => openDrawWindow('annotate') : null,
+    ),
+    const ToolEntry.divider(),
+    ToolEntry(
       Vi.stopSharing,
       onPressed: agent.connected && s.presenting && !agent.commandBusy
           ? () => agent.command('stop')
@@ -221,6 +232,26 @@ extension _ConsoleShell on _ConsoleState {
         tooltip: 'Chiếu màn hình giảng viên hoặc học viên cho lớp',
         active: s.presenting,
         entries: showEntries(s),
+      ),
+      ToolButton(
+        id: 'whiteboard',
+        icon: ShellAssets.toolbar('tb_whiteboard'),
+        label: 'Bảng\ntrắng',
+        tooltip: 'Bảng trắng và vẽ chú thích; học viên thấy khi đang chiếu',
+        entries: [
+          ToolEntry(
+            'Mở bảng trắng',
+            onPressed: agent.connected
+                ? () => openDrawWindow('whiteboard')
+                : null,
+          ),
+          ToolEntry(
+            'Vẽ chú thích lên màn hình',
+            onPressed: agent.connected
+                ? () => openDrawWindow('annotate')
+                : null,
+          ),
+        ],
       ),
       ToolButton(
         id: 'view',
@@ -1278,5 +1309,11 @@ extension _ConsoleShell on _ConsoleState {
       ),
     );
     if (again == true && mounted) await pickRandomStudent();
+  }
+
+  /// Whiteboard or annotation layer on the Teacher screen (docs/38).
+  void openDrawWindow(String mode) {
+    agent.pendingObserveFocus = 'draw';
+    agent.command('draw_window', const [], {'mode': mode});
   }
 }

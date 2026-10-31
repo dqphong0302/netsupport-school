@@ -347,6 +347,20 @@ void main() {
     await settleTimers(tester);
   });
 
+  testWidgets('whiteboard and annotate open the drawing window', (
+    tester,
+  ) async {
+    final agent = await pump(tester);
+    await openTool(tester, 'whiteboard');
+    await tapMenuItem(tester, 'Mở bảng trắng');
+    expect(agent.requests.last.$1, 'draw_window');
+    expect(agent.requests.last.$3?['mode'], 'whiteboard');
+    await openTool(tester, 'show');
+    await tapMenuItem(tester, 'Vẽ chú thích lên màn hình');
+    expect(agent.requests.last.$3?['mode'], 'annotate');
+    await settleTimers(tester);
+  });
+
   testWidgets('right-click on an icon still opens the Student menu', (
     tester,
   ) async {

@@ -51,7 +51,8 @@ void main() {
   testWidgets('v11 layout: menu bar, labelled toolbar, group bar, modes', (
     tester,
   ) async {
-    await pump(tester, const Size(1400, 800));
+    // A 1920 px Teacher screen fits every toolbar button without overflow.
+    await pump(tester, const Size(1920, 1000));
     for (final menu in ['Lớp học', 'Học viên', 'Xem', 'Trợ giúp']) {
       expect(find.byKey(ValueKey('menu-$menu')), findsOneWidget);
     }
@@ -66,6 +67,7 @@ void main() {
         tester.getTopLeft(find.byKey(ValueKey('tool-$id'))).dx;
     final order = [
       'show',
+      'whiteboard',
       'view',
       'file',
       'collect',

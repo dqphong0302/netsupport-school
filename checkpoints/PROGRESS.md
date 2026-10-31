@@ -1,3 +1,25 @@
+## 2026-10-31 — Batch 5: whiteboard and on-screen annotation
+
+Plan and scope decisions: docs/38_BATCH5_SHOW_PLAN.md.
+
+- Shared drawing component (`lib/draw/`): pen, highlighter, line, arrow,
+  rectangle, ellipse, text, stroke eraser, clear, undo, 8 colours, 3 widths,
+  toolbar with the drawn icons.
+- Drawing window as a child process like Observe/Hardware: Teacher agent
+  action `draw_window` (whiteboard | annotate) spawns the console with
+  `--draw-mode`, focuses an open one, replaces it when the mode changes and
+  closes it on exit. Annotate is a transparent, frameless, always-on-top
+  layer (macOS window and FlutterView made non-opaque in
+  MainFlutterWindow.swift). No Student or protocol change: drawings travel in
+  the existing Show stream.
+- UI: Show ▾ and a Whiteboard toolbar button open either mode.
+- Verified: Rust workspace, Flutter 180/180, Windows cross-check; macOS debug
+  build drew a stroke on the annotation layer and a full-screen capture
+  showed the desktop through it.
+- Not verified: Windows transparency of the annotation layer; the drawing
+  window inside a live Show to Students.
+- Not done (reasons in the plan): audio, Show Video/Replay, Show Application.
+
 ## 2026-10-31 — Batch 4: lesson, Student toolbar, rewards, random pick, presets
 
 Plan: docs/37_BATCH4_LESSON_PLAN.md.

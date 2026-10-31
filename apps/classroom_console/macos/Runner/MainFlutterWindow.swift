@@ -19,8 +19,23 @@ class MainFlutterWindow: NSWindow {
         UserDefaults.standard.set(true, forKey: seenKey)
       }
     }
-    self.backgroundColor = NSColor(red: 0.953, green: 0.961, blue: 0.976, alpha: 1)
+    // The annotation layer (--draw-mode annotate) must let the screen show
+    // through everywhere the Teacher has not drawn.
+    let args = CommandLine.arguments
+    let annotate = args.firstIndex(of: "--draw-mode").map { i in
+      i + 1 < args.count && args[i + 1] == "annotate"
+    } ?? false
+    if annotate {
+      self.isOpaque = false
+      self.hasShadow = false
+      self.backgroundColor = .clear
+    } else {
+      self.backgroundColor = NSColor(red: 0.953, green: 0.961, blue: 0.976, alpha: 1)
+    }
     let flutterViewController = FlutterViewController()
+    if annotate {
+      flutterViewController.backgroundColor = .clear
+    }
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
