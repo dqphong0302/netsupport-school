@@ -93,6 +93,8 @@ pub struct DxgiCapture {
     last_include_cursor: Option<bool>,
     config: Option<CaptureConfig>,
     session: Option<DxgiSession>,
+    /// Windows 7 fallback when Desktop Duplication is unavailable.
+    gdi: Option<crate::gdi::GdiSession>,
     statistics: CaptureStatistics,
     output_dimensions: Option<(u32, u32)>,
     recovery_started: Option<Instant>,
@@ -104,10 +106,6 @@ impl DxgiCapture {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
-    }
-
-    fn initialize_session(config: CaptureConfig) -> Result<DxgiSession, MediaError> {
-        DxgiSession::new(config.display_index).map_err(CaptureAttemptError::into_media_error)
     }
 
     fn recover_access_loss(&mut self) -> Result<(), MediaError> {
@@ -162,6 +160,74 @@ impl DxgiCapture {
 }
 
 impl DxgiCapture {
+    fn start_gdi(&mut self, config: CaptureConfig) -> Result<(), MediaError> {
+        let gdi =
+            crate::gdi::GdiSession::new(config.display_index).map_err(MediaError::Operation)?;
+        let dimensions = fit_even((gdi.width, gdi.height), (config.width, config.height))?;
+        info!(
+            display_index = config.display_index,
+            source_width = gdi.width,
+            source_height = gdi.height,
+            width = dimensions.0,
+            height = dimensions.1,
+            "GDI screen capture initialized"
+        );
+        self.pointer.lock().unwrap().output = [
+            gdi.left,
+            gdi.top,
+            i32::try_from(gdi.width).unwrap_or(0),
+            i32::try_from(gdi.height).unwrap_or(0),
+        ];
+        self.config = Some(config);
+        self.output_dimensions = Some(dimensions);
+        self.session = None;
+        self.gdi = Some(gdi);
+        self.statistics = CaptureStatistics::default();
+        Ok(())
+    }
+
+    fn next_gdi_frame(&mut self, deadline: Instant) -> Result<Option<VideoFrame>, MediaError> {
+        let include_cursor = self
+            .cursor_policy
+            .as_ref()
+            .is_none_or(|v| v.load(std::sync::atomic::Ordering::Acquire));
+        let gdi = self
+            .gdi
+            .as_mut()
+            .ok_or_else(|| MediaError::Operation("capture was not started".to_owned()))?;
+        let Some(frame) = gdi
+            .capture(deadline, include_cursor)
+            .map_err(MediaError::Operation)?
+        else {
+            self.statistics.no_change_timeouts += 1;
+            return Ok(None);
+        };
+        let frame = self.fit(frame)?;
+        self.statistics.frames_acquired += 1;
+        self.statistics.accumulated_frames += 1;
+        if frame.pointer_composited {
+            self.statistics.pointer_frames_composited += 1;
+        }
+        Ok(Some(frame))
+    }
+
+    /// Scales a captured frame to the negotiated output size.
+    fn fit(&self, mut frame: VideoFrame) -> Result<VideoFrame, MediaError> {
+        let (width, height) = self.output_dimensions.ok_or_else(|| {
+            MediaError::Operation("capture output dimensions unavailable".to_owned())
+        })?;
+        if (frame.width, frame.height) != (width, height) {
+            frame.bytes = resize_bgra(&frame.bytes, frame.width, frame.height, width, height)?;
+            frame.width = width;
+            frame.height = height;
+            frame.row_pitch = width * 4;
+            frame.capture_latency = frame
+                .capture_latency
+                .saturating_add(frame.captured_at.elapsed());
+        }
+        Ok(frame)
+    }
+
     /// Publishes a changed DXGI pointer shape as an image for the sampler.
     fn publish_pointer(&mut self) {
         let Some(session) = self.session.as_ref() else {
@@ -196,7 +262,17 @@ impl CaptureSource for DxgiCapture {
         }))
     }
     fn start(&mut self, config: CaptureConfig) -> Result<(), MediaError> {
-        let session = Self::initialize_session(config)?;
+        if crate::gdi::needs_gdi() {
+            return self.start_gdi(config);
+        }
+        let session = match DxgiSession::new(config.display_index) {
+            Ok(session) => session,
+            Err(error) if error.duplication_unsupported() => {
+                warn!(%error, "Desktop Duplication unavailable; using GDI capture");
+                return self.start_gdi(config);
+            }
+            Err(error) => return Err(error.into_media_error()),
+        };
         let dimensions = fit_even(
             (session.width, session.height),
             (config.width, config.height),
@@ -226,6 +302,9 @@ impl CaptureSource for DxgiCapture {
     }
 
     fn next_frame(&mut self, deadline: Instant) -> Result<Option<VideoFrame>, MediaError> {
+        if self.gdi.is_some() {
+            return self.next_gdi_frame(deadline);
+        }
         if self.session.is_none() && self.recovery_started.is_some() {
             self.recover_access_loss()?;
             return Ok(None);
@@ -246,20 +325,7 @@ impl CaptureSource for DxgiCapture {
         self.publish_pointer();
         match result {
             Ok(acquired) => {
-                let mut frame = acquired.frame;
-                let (width, height) = self.output_dimensions.ok_or_else(|| {
-                    MediaError::Operation("capture output dimensions unavailable".to_owned())
-                })?;
-                if (frame.width, frame.height) != (width, height) {
-                    frame.bytes =
-                        resize_bgra(&frame.bytes, frame.width, frame.height, width, height)?;
-                    frame.width = width;
-                    frame.height = height;
-                    frame.row_pitch = width * 4;
-                    frame.capture_latency = frame
-                        .capture_latency
-                        .saturating_add(frame.captured_at.elapsed());
-                }
+                let frame = self.fit(acquired.frame)?;
                 self.statistics.frames_acquired += 1;
                 self.statistics.accumulated_frames += u64::from(frame.accumulated_frames);
                 if acquired.pointer_updated {
@@ -318,6 +384,12 @@ enum CaptureAttemptError {
 }
 
 impl CaptureAttemptError {
+    /// Desktop Duplication itself is missing (Windows 7, some remote sessions).
+    fn duplication_unsupported(&self) -> bool {
+        use windows::Win32::{Foundation::E_NOINTERFACE, Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED};
+        matches!(self, Self::Windows { source, .. }
+            if source.code() == E_NOINTERFACE || source.code() == DXGI_ERROR_UNSUPPORTED)
+    }
     fn retryable_during_recovery(&self) -> bool {
         matches!(self, Self::AccessLost)
             || matches!(self, Self::Windows { context: "duplicate selected desktop output", source }

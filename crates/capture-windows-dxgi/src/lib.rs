@@ -5,6 +5,9 @@ mod scale;
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
+mod gdi;
+#[cfg(windows)]
+#[allow(unsafe_code)]
 mod windows_impl;
 
 #[cfg(windows)]
