@@ -1,3 +1,26 @@
+## 2026-10-31 — Bandwidth for 150 PCs: multicast Show (B1), thumbnail budget (B2)
+
+Analysis and status: docs/39_BANDWIDTH_150_PCS.md. Unicast Show to 150
+Students needs ~900 Mbps at 6 Mbps each; the Teacher port is 100 Mbps.
+
+- B1: class Show also goes to the room group 239.255.<o3>.<o4> (TTL 1, the
+  Teacher interface); capable Students join it on their media socket and
+  receive one shared copy; repair stays unicast. A Student whose reports show
+  no progress for 3 s while multicast packets went out is switched to
+  unicast and gets an IDR. Pointer channel shares the multicast copy.
+  Protocol: HelloStudent.multicast (7), StartPresentation.multicast_group
+  (10); old peers ignore them. `network.multicast_show` (default on).
+- B2: thumbnail interval per Student stretches to fit
+  `monitoring.budget_kbps` (default 10 Mbps for the class); Students not on
+  the Teacher screen refresh every 15 s; no HiDPI thumbnails above 40 PCs.
+  Teacher UI reports on-screen Students (`thumbnail_visible`).
+- Verified on the dev Mac: real multicast fan-out (one send, three receivers
+  each got all 10 packets), routing/budget unit tests, Flutter 181/181,
+  Rust workspace, Windows cross-check, Win7 import check.
+- Not verified: managed/unmanaged switches, Windows Student multicast join,
+  a 150-PC room. Student-source presentation relay and the CLI Teacher are
+  still unicast.
+
 ## 2026-10-31 — Batch 5: whiteboard and on-screen annotation
 
 Plan and scope decisions: docs/38_BATCH5_SHOW_PLAN.md.

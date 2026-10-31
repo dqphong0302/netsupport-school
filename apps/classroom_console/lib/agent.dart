@@ -188,6 +188,32 @@ class Agent extends ChangeNotifier {
     if (dirty) persistKnown();
   }
 
+  /// Students whose thumbnail is on screen now (count of places showing it).
+  final _shownThumbnails = <String, int>{};
+  Timer? _shownTimer;
+
+  /// A thumbnail appeared on (`shown`) or left the Teacher screen. The agent
+  /// refreshes off-screen Students rarely to keep the class within its
+  /// thumbnail budget (docs/39 B2).
+  void thumbnailShown(String id, bool shown) {
+    final count = (_shownThumbnails[id] ?? 0) + (shown ? 1 : -1);
+    if (count <= 0) {
+      _shownThumbnails.remove(id);
+    } else {
+      _shownThumbnails[id] = count;
+    }
+    _shownTimer?.cancel();
+    if (disposed) return;
+    _shownTimer = Timer(const Duration(milliseconds: 600), () {
+      if (disposed || !connected) return;
+      unawaited(
+        command('thumbnail_visible', const [], {
+          'ids': _shownThumbnails.keys.toList(),
+        }).catchError((Object e) => log('thumbnail visibility failed: $e')),
+      );
+    });
+  }
+
   void thumbnailSize(double itemWidth) {
     final tier = itemWidth <= 280 ? 240 : (itemWidth <= 400 ? 360 : 480);
     if (tier == requestedThumbnailWidth) return;
@@ -571,6 +597,7 @@ class Agent extends ChangeNotifier {
           if (!exiting) {
             reconnect?.cancel();
             thumbnailSizeTimer?.cancel();
+            _shownTimer?.cancel();
             reconnect = Timer(const Duration(seconds: 2), start);
           }
         }
@@ -943,6 +970,7 @@ class Agent extends ChangeNotifier {
     exiting = true;
     reconnect?.cancel();
     thumbnailSizeTimer?.cancel();
+    _shownTimer?.cancel();
     observeMoveFlush?.cancel();
     pendingObserveMoves.clear();
     await log('application Exit received; closing dependent window');
@@ -954,6 +982,7 @@ class Agent extends ChangeNotifier {
     disposed = true;
     reconnect?.cancel();
     thumbnailSizeTimer?.cancel();
+    _shownTimer?.cancel();
     observeMoveFlush?.cancel();
     observeMoveFlush = null;
     pendingObserveMoves.clear();

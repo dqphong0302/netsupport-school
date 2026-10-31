@@ -135,6 +135,9 @@ pub struct HelloStudent {
     /// Receiver draws the Teacher pointer from the pointer channel itself.
     #[prost(bool, tag = "6")]
     pub pointer_overlay: bool,
+    /// Receiver can join the class multicast group (docs/39 B1).
+    #[prost(bool, tag = "7")]
+    pub multicast: bool,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -168,6 +171,10 @@ pub struct StartPresentation {
     /// stretches to the whole screen; true preserves aspect with bars.
     #[prost(bool, tag = "9")]
     pub preserve_aspect: bool,
+    /// IPv4 multicast group (big-endian u32) the class stream is also sent
+    /// to; 0 = unicast only. A Student joins it on its media socket.
+    #[prost(uint32, tag = "10")]
+    pub multicast_group: u32,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -365,6 +372,7 @@ mod tests {
     #[test]
     fn envelope_round_trips() {
         let original = Envelope::hello(HelloStudent {
+            multicast: false,
             hostname: "student-01".to_owned(),
             instance_id: "instance".to_owned(),
             selected_local_ip: "10.0.55.11".to_owned(),

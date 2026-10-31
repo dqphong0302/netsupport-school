@@ -450,6 +450,7 @@ async fn handle_authorized(
         endpoint,
         hostname: hello.hostname.chars().take(64).collect(),
         pointer_overlay: hello.pointer_overlay,
+        multicast: hello.multicast,
     };
     roster.lock().unwrap().register(RoomStudent {
         client_id: id,
@@ -623,6 +624,7 @@ mod tests {
         (
             RoomPresentation {
                 config: StartPresentation {
+                    multicast_group: 0,
                     stream_id: id,
                     width: 1920,
                     height: 1080,
@@ -668,6 +670,7 @@ mod tests {
             }
         });
         let registration = |instance: &str| StudentRegistration {
+            multicast: false,
             hostname: instance.into(),
             instance_id: instance.into(),
             selected_local_ip: Ipv4Addr::LOCALHOST,
@@ -733,6 +736,7 @@ mod tests {
         let (control, id, initial) = register_student_for_presentation(
             address,
             StudentRegistration {
+                multicast: false,
                 hostname: "student-test".into(),
                 instance_id: "persistent-test".into(),
                 selected_local_ip: Ipv4Addr::LOCALHOST,
@@ -801,6 +805,7 @@ mod tests {
         write_envelope(
             &mut socket,
             &Envelope::hello(protocol::HelloStudent {
+                multicast: false,
                 hostname: "fragmented".into(),
                 instance_id: "fragmented".into(),
                 selected_local_ip: "127.0.0.1".into(),
@@ -886,6 +891,7 @@ mod tests {
             "secret".into(),
         ));
         let reg = |token: &str, port| StudentRegistration {
+            multicast: false,
             hostname: "Teacher".into(),
             instance_id: token.into(),
             selected_local_ip: Ipv4Addr::LOCALHOST,
@@ -993,6 +999,7 @@ mod tests {
             "secret-session".into(),
         ));
         let reg = |token: &str| StudentRegistration {
+            multicast: false,
             hostname: "Teacher Observe".into(),
             instance_id: token.into(),
             selected_local_ip: Ipv4Addr::LOCALHOST,

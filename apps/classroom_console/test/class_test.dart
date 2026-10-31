@@ -361,6 +361,23 @@ void main() {
     await settleTimers(tester);
   });
 
+  testWidgets('only thumbnails on screen are reported as visible', (
+    tester,
+  ) async {
+    final agent = await pump(tester);
+    await monitorMode(tester);
+    await tester.pump(const Duration(seconds: 1));
+    final shown = agent.requests.lastWhere((r) => r.$1 == 'thumbnail_visible');
+    expect((shown.$3?['ids'] as List).toSet(), {'0', '1', '2', '3'});
+    // Back to icons: no thumbnail on screen, every Student refreshes slowly.
+    await tester.tap(find.byKey(const ValueKey('mode-normal')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    final hidden = agent.requests.lastWhere((r) => r.$1 == 'thumbnail_visible');
+    expect(hidden.$3?['ids'], isEmpty);
+    await settleTimers(tester);
+  });
+
   testWidgets('right-click on an icon still opens the Student menu', (
     tester,
   ) async {

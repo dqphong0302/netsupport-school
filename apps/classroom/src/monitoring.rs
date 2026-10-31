@@ -32,6 +32,83 @@ pub struct ObserveRequests {
     /// Thumbnail settings in force now; `None` until a performance-mode switch,
     /// then the connection threads use these instead of the ones they started with.
     monitoring: Mutex<Option<MonitoringConfig>>,
+    /// Class-wide thumbnail budget (docs/39 B2).
+    pub thumbnails: ThumbnailBudget,
+}
+
+/// Spreads the class thumbnail budget over the connected Students and slows
+/// the ones the Teacher is not looking at.
+#[derive(Default)]
+pub struct ThumbnailBudget {
+    peers: std::sync::atomic::AtomicUsize,
+    /// Moving average of received JPEG sizes, bytes (0 = none yet).
+    average_bytes: std::sync::atomic::AtomicU64,
+    /// Students shown on the Teacher screen; `None` = all of them.
+    visible: Mutex<Option<std::collections::HashSet<String>>>,
+}
+
+/// Students off screen refresh this rarely.
+const HIDDEN_INTERVAL: Duration = Duration::from_secs(15);
+/// Assumed thumbnail size before any has arrived (480x270 text desktop).
+const ASSUMED_BYTES: u64 = 30_000;
+/// Above this many Students, no double-sized (`HiDPI`) thumbnails.
+const HIDPI_MAX_PEERS: usize = 40;
+
+struct PeerGuard<'a>(&'a ThumbnailBudget);
+impl Drop for PeerGuard<'_> {
+    fn drop(&mut self) {
+        self.0.peers.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl ThumbnailBudget {
+    fn join(&self) -> PeerGuard<'_> {
+        self.peers.fetch_add(1, Ordering::AcqRel);
+        PeerGuard(self)
+    }
+    fn received(&self, bytes: usize) {
+        let bytes = bytes as u64;
+        let _ = self
+            .average_bytes
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+                Some(if old == 0 {
+                    bytes
+                } else {
+                    (old * 7 + bytes) / 8
+                })
+            });
+    }
+    /// The Teacher UI reports which Students are on screen (`None`: all).
+    pub fn set_visible(&self, ids: Option<std::collections::HashSet<String>>) {
+        *self.visible.lock().unwrap() = ids;
+    }
+    fn hidpi_allowed(&self) -> bool {
+        self.peers.load(Ordering::Acquire) <= HIDPI_MAX_PEERS
+    }
+    /// Time between two thumbnails of Student `id`.
+    fn interval(&self, base: Duration, budget_kbps: u32, id: &str) -> Duration {
+        let average = match self.average_bytes.load(Ordering::Acquire) {
+            0 => ASSUMED_BYTES,
+            bytes => bytes,
+        };
+        let peers = self.peers.load(Ordering::Acquire).max(1) as u64;
+        let mut interval = base;
+        if budget_kbps > 0 {
+            // bits / (kbit/s) = ms
+            let ms = peers * average * 8 / u64::from(budget_kbps);
+            interval = interval.max(Duration::from_millis(ms));
+        }
+        let hidden = self
+            .visible
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|ids| !ids.contains(id));
+        if hidden {
+            interval = interval.max(HIDDEN_INTERVAL);
+        }
+        interval.min(Duration::from_secs(30))
+    }
 }
 
 struct BroadcastBadgeSuppression {
@@ -464,6 +541,7 @@ fn serve(
         .monitoring_client(&hello.instance_id, peer)
         .context("monitoring peer has no active room registration")?;
     info!(client_id,%peer,"teacher monitoring Student connected");
+    let _peer = jobs.thumbnails.join();
     while !stop.load(Ordering::Acquire) {
         // The performance mode can change while this connection lives.
         let live = jobs.monitoring_override();
@@ -495,7 +573,7 @@ fn serve(
         };
         // Negotiate sharper snapshots without sending unsupported requests to
         // legacy Students. Logical UI tiers remain 240/360/480.
-        let width = if settings.hidpi && hello.max_width >= 960 {
+        let width = if settings.hidpi && jobs.thumbnails.hidpi_allowed() && hello.max_width >= 960 {
             (width * 2).min(960)
         } else {
             width.min(settings.width)
@@ -558,6 +636,9 @@ fn serve(
             None
         };
         let decode_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if !frame.jpeg.is_empty() {
+            jobs.thumbnails.received(frame.jpeg.len());
+        }
         if !roster
             .lock()
             .unwrap()
@@ -568,11 +649,15 @@ fn serve(
         info!(client_id,sequence=frame.sequence,width=frame.width,height=frame.height,bytes=frame.jpeg.len(),
             state=%frame.state,decode_ms,round_trip_ms=request_at.elapsed().as_secs_f64()*1000.0,
             "teacher thumbnail received");
+        let interval = jobs.thumbnails.interval(
+            Duration::from_millis(u64::from(settings.interval_ms)),
+            settings.budget_kbps,
+            &hello.instance_id,
+        );
         jobs.wait(
             stop,
             &hello.instance_id,
-            Duration::from_millis(u64::from(settings.interval_ms))
-                .saturating_sub(request_at.elapsed()),
+            interval.saturating_sub(request_at.elapsed()),
         );
     }
     Ok(())
@@ -1286,5 +1371,35 @@ mod tests {
         assert!(decode(&frame).is_err());
         frame.width = 481;
         assert!(decode(&frame).is_err());
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn interval_stretches_with_class_size_and_slows_hidden_students() {
+        let budget = ThumbnailBudget::default();
+        let guards: Vec<_> = (0..150).map(|_| budget.join()).collect();
+        budget.received(29_000);
+        let base = Duration::from_secs(2);
+        // 150 x 29 KB x 8 / 10 000 kbps = 3.48 s
+        assert_eq!(
+            budget.interval(base, 10_000, "a"),
+            Duration::from_millis(3480)
+        );
+        assert_eq!(budget.interval(base, 0, "a"), base);
+        assert!(!budget.hidpi_allowed());
+        budget.set_visible(Some(["a".to_owned()].into_iter().collect()));
+        assert_eq!(budget.interval(base, 10_000, "b"), HIDDEN_INTERVAL);
+        assert_eq!(
+            budget.interval(base, 10_000, "a"),
+            Duration::from_millis(3480)
+        );
+        drop(guards);
+        let _one = budget.join();
+        assert_eq!(budget.interval(base, 10_000, "a"), base);
+        assert!(budget.hidpi_allowed());
     }
 }

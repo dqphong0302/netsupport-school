@@ -143,6 +143,7 @@ impl Publisher {
                     Some(&recipients),
                     Some(source_cursor),
                     Some(pointer_tx),
+                    None,
                 )
             });
             let mut input = super::remote_input::Controller::default();
@@ -438,6 +439,7 @@ pub async fn receive(
     let (control, id, initial) = register_student_for_presentation(
         address,
         StudentRegistration {
+            multicast: false,
             hostname: "Teacher Observe".into(),
             instance_id: token.into(),
             selected_local_ip: Ipv4Addr::UNSPECIFIED,

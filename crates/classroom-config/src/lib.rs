@@ -328,6 +328,9 @@ pub struct MonitoringConfig {
     pub quality_floor: u8,
     /// Ask a Student that can for twice-sized thumbnails for sharper HiDPI tiles.
     pub hidpi: bool,
+    /// Most the whole class may send in thumbnails, kbps (0 = no limit). Each
+    /// Student's interval stretches to fit it (docs/39 B2).
+    pub budget_kbps: u32,
 }
 impl Default for MonitoringConfig {
     fn default() -> Self {
@@ -339,6 +342,7 @@ impl Default for MonitoringConfig {
             jpeg_quality: 65,
             quality_floor: 85,
             hidpi: true,
+            budget_kbps: 10_000,
         }
     }
 }
@@ -377,6 +381,10 @@ pub struct NetworkConfig {
     /// avoids a route lookup per `sendto` (4-7x faster on macOS).
     #[serde(default = "default_true")]
     pub connected_fanout: bool,
+    /// Class Show is sent once to the room's multicast group; Students whose
+    /// network drops multicast fall back to unicast (docs/39 B1).
+    #[serde(default = "default_true")]
+    pub multicast_show: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -60,6 +60,7 @@ mod media_activity;
 mod media_session;
 mod monitoring;
 mod monitoring_badge;
+mod multicast;
 mod observation;
 mod observe_coordinator;
 mod pointer_channel;
@@ -102,6 +103,9 @@ const MEDIA_SOCKET_SEND_BUFFER_BYTES: usize = 256 * 1024;
 const MEDIA_ROUTE_PROBE_MAGIC: [u8; 4] = *b"CLUP";
 const MEDIA_ROUTE_PROBE_BYTES: usize = 12;
 const MEDIA_ROUTE_PROBE_INTERVAL: Duration = Duration::from_secs(1);
+/// Fan-out ids at the top of the range stand for the class multicast group
+/// (minus the Students' media port); real client ids are small counters.
+const MULTICAST_TARGET_ID: u64 = u64::MAX;
 const MAX_MEDIA_ROUTE_PROBES_PER_TICK: usize = 64;
 
 #[cfg(target_os = "macos")]
@@ -1163,6 +1167,7 @@ fn run_teacher_media(
     let media_socket = bind_teacher_media_socket(bind_ip, config.network.feedback_port)?;
     let teacher_media_udp_port = u32::from(media_socket.local_addr()?.port());
     let presentation = protocol::StartPresentation {
+        multicast_group: 0,
         stream_id: 1,
         width: output_width,
         height: output_height,
@@ -1223,6 +1228,7 @@ fn run_teacher_media_loop(
         drop_every_nth_rtp_packet,
         1,
         &AtomicBool::new(false),
+        None,
     )
 }
 
@@ -1237,6 +1243,7 @@ fn run_teacher_media_session(
     drop_every_nth_rtp_packet: u32,
     stream_id: u64,
     cancelled: &AtomicBool,
+    multicast: Option<Ipv4Addr>,
 ) -> Result<TeacherMediaSummary> {
     let _activity = media_activity::MediaActivity::begin();
     let repair = teacher_repair::RepairService::for_stream_paced(
@@ -1264,6 +1271,7 @@ fn run_teacher_media_session(
             &repair,
             stream_id,
             cancelled,
+            multicast,
         );
         stop.store(true, Ordering::Release);
         router
@@ -1309,6 +1317,7 @@ fn run_teacher_media_inner(
     repair: &teacher_repair::RepairService,
     stream_id: u64,
     cancelled: &AtomicBool,
+    multicast: Option<Ipv4Addr>,
 ) -> Result<TeacherMediaSummary> {
     #[cfg(not(target_os = "macos"))]
     let runtime = MediaFoundationRuntime::new().context("failed to initialize media runtime")?;
@@ -1367,6 +1376,13 @@ fn run_teacher_media_inner(
     let mut previous_refine = refine.stats;
     let mut refine_qp_supported = None::<bool>;
     let mut overlay_clients = HashSet::<u64>::new();
+    // B1 (docs/39): Students on the class multicast group, and who can be.
+    let mut routes = multicast::Routes::new(multicast.is_some());
+    let mut multicast_clients = HashSet::<u64>::new();
+    let mut multicast_moved = 0_u64;
+    if let Some(group) = multicast {
+        info!(%group, "teacher class Show uses multicast; unicast fallback per Student");
+    }
     let mut pointer_endpoints: Vec<SocketAddrV4> = Vec::new();
     let mut pointer_mode_changes = 0_u64;
     let mut previous_pointer_state_packets = 0_u64;
@@ -1457,6 +1473,11 @@ fn run_teacher_media_inner(
                         overlay_clients.remove(&student.client_id);
                     }
                     endpoints.insert(student.client_id, student.endpoint);
+                    if student.multicast {
+                        multicast_clients.insert(student.client_id);
+                    } else {
+                        multicast_clients.remove(&student.client_id);
+                    }
                     udp_ready_clients.remove(&student.client_id);
                     quality.register_receiver(student.client_id);
                     info!(client_id = student.client_id, hostname = %student.hostname, endpoint = %student.endpoint, connected_students = endpoints.len(), "teacher registered Student; awaiting UDP route probe");
@@ -1466,6 +1487,8 @@ fn run_teacher_media_inner(
                     endpoint,
                 } => {
                     repair.remove(client_id);
+                    routes.remove(client_id);
+                    multicast_clients.remove(&client_id);
                     overlay_clients.remove(&client_id);
                     endpoints.remove(&client_id);
                     udp_ready_clients.remove(&client_id);
@@ -1482,6 +1505,9 @@ fn run_teacher_media_inner(
                     }
                 }
                 TeacherMediaEvent::ReceiverReport { client_id, report } => {
+                    if report.stream_id == stream_id {
+                        routes.report(client_id, report.received_packets, Instant::now());
+                    }
                     info!(target: "telemetry", client_id, report = ?report, "teacher per Student receiver report");
                     quality.observe_receiver_media_report(ReceiverMediaReport {
                         id: client_id,
@@ -1524,6 +1550,13 @@ fn run_teacher_media_inner(
                     let endpoint_changed = *previous_endpoint != source;
                     *previous_endpoint = source;
                     let first_probe = udp_ready_clients.insert(client_id);
+                    if first_probe {
+                        routes.ready(
+                            client_id,
+                            multicast_clients.contains(&client_id),
+                            Instant::now(),
+                        );
+                    }
                     repair.ready(client_id, source);
                     if first_probe || endpoint_changed {
                         keyframes.request(Instant::now());
@@ -1552,13 +1585,31 @@ fn run_teacher_media_inner(
             let mut ready: Vec<SocketAddrV4> = udp_ready_clients
                 .iter()
                 .filter(|id| overlay_clients.contains(id))
-                .filter_map(|id| endpoints.get(id).copied())
+                .filter_map(|id| {
+                    let endpoint = endpoints.get(id).copied()?;
+                    // Multicast Students share one pointer copy per media port.
+                    Some(match multicast {
+                        Some(group) if routes.route(*id) == multicast::Route::Multicast => {
+                            SocketAddrV4::new(group, endpoint.port())
+                        }
+                        _ => endpoint,
+                    })
+                })
                 .collect();
             ready.sort_unstable();
+            ready.dedup();
             if ready != pointer_endpoints {
                 pointer.set_endpoints(ready.clone());
                 pointer_endpoints = ready;
             }
+        }
+        for client_id in routes.evaluate(Instant::now()) {
+            multicast_moved += 1;
+            keyframes.request(Instant::now());
+            warn!(
+                client_id,
+                "Student receives no class multicast; switched it to unicast"
+            );
         }
         // Acquire the latest capture only after the previous encoded AU has drained.
         // Large IDRs cannot accumulate a second encoded reference chain behind them.
@@ -1738,7 +1789,12 @@ fn run_teacher_media_inner(
             log_stages("teacher", repair.diagnostics());
             let interval_packets = fan.sent_packets - previous_fanout.sent_packets;
             let interval_bytes = fan.sent_bytes - previous_fanout.sent_bytes;
+            let (multicast_students, unicast_students, multicast_capable) = routes.counts();
             info!(
+                multicast_students,
+                unicast_students,
+                multicast_capable,
+                multicast_moved,
                 connected_students = endpoints.len(),
                 connected_students_min = interval_min_students,
                 connected_students_max = interval_max_students,
@@ -2005,14 +2061,32 @@ fn run_teacher_media_inner(
                 }
                 outgoing.push(packet);
             }
+            let mut targets: Vec<(u64, SocketAddrV4)> = Vec::with_capacity(endpoints.len());
+            let mut group_ports = std::collections::BTreeSet::new();
+            for (&client_id, &endpoint) in &endpoints {
+                if !udp_ready_clients.contains(&client_id) {
+                    continue;
+                }
+                if routes.route(client_id) == multicast::Route::Multicast {
+                    group_ports.insert(endpoint.port());
+                } else {
+                    targets.push((client_id, endpoint));
+                }
+            }
+            // One copy per Student media port reaches every Student on the group.
+            if let Some(group) = multicast {
+                for port in group_ports {
+                    targets.push((
+                        MULTICAST_TARGET_ID - u64::from(port),
+                        SocketAddrV4::new(group, port),
+                    ));
+                    routes.sent(outgoing.len() as u64);
+                }
+            }
             fanout.send(fanout::FanoutJob {
                 is_keyframe: access_unit.is_keyframe,
                 packets: outgoing,
-                targets: endpoints
-                    .iter()
-                    .filter(|(client_id, _)| udp_ready_clients.contains(*client_id))
-                    .map(|(&client_id, &endpoint)| (client_id, endpoint))
-                    .collect(),
+                targets,
             });
             teacher_stages.record("udp_fanout_handoff", fanout_started.elapsed());
         }
@@ -2112,6 +2186,7 @@ async fn run_student_media(
         tokio::time::sleep(Duration::from_millis(connect_delay_ms)).await;
     }
     let registration = StudentRegistration {
+        multicast: config.network.multicast_show,
         hostname: host_name(),
         instance_id: startup::student_identity(profile_path, config.network.media_port)?,
         selected_local_ip: media_endpoint_ip,
@@ -2317,6 +2392,17 @@ async fn run_student_media(
                 .filter(|port| *port != 0)
                 .context("teacher announced an invalid UDP media port")?;
             presenting.store(true, Ordering::Release);
+            let joined = config
+                .network
+                .multicast_show
+                .then(|| {
+                    multicast::join(
+                        &media_socket,
+                        presentation.multicast_group,
+                        media_endpoint_ip,
+                    )
+                })
+                .flatten();
             let outcome = run_student_media_loop(
                 config,
                 &presentation,
@@ -2330,6 +2416,9 @@ async fn run_student_media(
                 None,
                 Some(&inbox.update_exit),
             );
+            if let Some(group) = joined {
+                multicast::leave(&media_socket, group, media_endpoint_ip);
+            }
             presenting.store(false, Ordering::Release);
             if inbox.update_exit.load(Ordering::Acquire) {
                 break 'agent;
@@ -3771,6 +3860,7 @@ mod tests {
         sender
             .send(TeacherMediaEvent::Registered(
                 control_transport::RegisteredStudent {
+                    multicast: false,
                     client_id: 1,
                     endpoint,
                     hostname: "synthetic-loss-test".to_owned(),

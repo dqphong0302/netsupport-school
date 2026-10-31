@@ -22,6 +22,9 @@ send_keyframe_deadline_ms = 300
 fanout_threads = 4
 # Per-Student connected UDP sockets on the shared media port (faster sendto).
 connected_fanout = true
+# Class Show: one multicast stream for the room (239.255.x.y from the Teacher
+# address, TTL 1); Students that cannot receive it get unicast automatically.
+multicast_show = true
 bind_ip = "auto"
 interface = "auto_default_route_ethernet"
 

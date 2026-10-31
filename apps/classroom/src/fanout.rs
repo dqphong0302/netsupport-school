@@ -495,6 +495,15 @@ fn connected_socket(
     allow_shared_port(&socket)?;
     socket.set_send_buffer_size(send_buffer_bytes)?;
     socket.bind(&local.into())?;
+    if remote.ip().is_multicast() {
+        // Class multicast (docs/39 B1): stay in the subnet, leave by the
+        // Teacher's classroom interface, and loop back for a local Student.
+        socket.set_multicast_ttl_v4(1)?;
+        socket.set_multicast_loop_v4(true)?;
+        if !local.ip().is_unspecified() {
+            socket.set_multicast_if_v4(local.ip())?;
+        }
+    }
     socket.connect(&remote.into())?;
     socket.set_nonblocking(true)?;
     Ok(socket.into())
@@ -572,6 +581,62 @@ mod tests {
             1
         );
         assert!(fanout.stats.recovery_requested.load(Ordering::Acquire));
+    }
+
+    /// B1 (docs/39): one send to the class group reaches every joined
+    /// Student socket; skipped where the host has no multicast route.
+    #[test]
+    fn one_multicast_copy_reaches_every_joined_receiver() {
+        let group = Ipv4Addr::new(239, 255, 88, 1);
+        let first = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).unwrap();
+        allow_shared_port(&first).unwrap();
+        first
+            .bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0).into())
+            .unwrap();
+        let port = first.local_addr().unwrap().as_socket_ipv4().unwrap().port();
+        let mut students: Vec<UdpSocket> = vec![first.into()];
+        for _ in 0..2 {
+            let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).unwrap();
+            allow_shared_port(&socket).unwrap();
+            socket
+                .bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())
+                .unwrap();
+            students.push(socket.into());
+        }
+        for student in &students {
+            if student
+                .join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)
+                .is_err()
+            {
+                eprintln!("multicast join unavailable; skipped");
+                return;
+            }
+            student
+                .set_read_timeout(Some(Duration::from_millis(500)))
+                .unwrap();
+        }
+        let shared = shared_socket_on(Ipv4Addr::UNSPECIFIED);
+        let fanout = Fanout::start(&shared, config(2, true)).unwrap();
+        fanout.send(FanoutJob {
+            is_keyframe: true,
+            packets: (0..10).map(|n| vec![n; 900]).collect(),
+            targets: vec![(u64::MAX - u64::from(port), SocketAddrV4::new(group, port))],
+        });
+        fanout.wait_idle(&AtomicBool::new(false));
+        assert_eq!(fanout.stats.sent_packets.load(Ordering::Relaxed), 10);
+        let mut buffer = [0_u8; 1500];
+        for (i, student) in students.iter().enumerate() {
+            let mut received = 0;
+            while let Ok((bytes, _)) = student.recv_from(&mut buffer) {
+                assert_eq!(bytes, 900);
+                received += 1;
+            }
+            if i == 0 && received == 0 {
+                eprintln!("no multicast loopback route on this host; skipped");
+                return;
+            }
+            assert_eq!(received, 10, "receiver {i}");
+        }
     }
 
     #[test]

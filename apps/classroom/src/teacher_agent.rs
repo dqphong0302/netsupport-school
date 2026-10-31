@@ -916,6 +916,16 @@ pub(super) fn run(
                             Err("Terminal session missing")
                         }
                     }
+                    "thumbnail_visible" => {
+                        let ids = command.input["ids"].as_array().map(|ids| {
+                            ids.iter()
+                                .filter_map(|id| id.as_str().map(str::to_owned))
+                                .take(1024)
+                                .collect()
+                        });
+                        observe_jobs.thumbnails.set_visible(ids);
+                        Ok(())
+                    }
                     "thumbnail_size" => command.input["width"]
                         .as_u64()
                         .filter(|v| [240, 360, 480].contains(v))

@@ -41,6 +41,7 @@ import 'class/groups.dart';
 import 'class/layout_view.dart';
 import 'class/lesson.dart';
 import 'class/scan.dart';
+import 'class/visibility.dart';
 import 'draw/draw_window.dart';
 import 'shell/assets.dart';
 import 'shell/group_bar.dart';

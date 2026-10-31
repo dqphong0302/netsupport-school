@@ -33,6 +33,8 @@ pub struct StudentRegistration {
     pub feedback_udp_port: u16,
     /// This receiver renders the Teacher pointer channel (`HelloStudent.pointer_overlay`).
     pub pointer_overlay: bool,
+    /// This receiver joins the class multicast group (`HelloStudent.multicast`).
+    pub multicast: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +43,7 @@ pub struct RegisteredStudent {
     pub endpoint: SocketAddrV4,
     pub hostname: String,
     pub pointer_overlay: bool,
+    pub multicast: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -338,6 +341,7 @@ pub async fn register_student_for_presentation(
         media_udp_port: u32::from(registration.media_udp_port),
         feedback_udp_port: u32::from(registration.feedback_udp_port),
         pointer_overlay: registration.pointer_overlay,
+        multicast: registration.multicast,
     });
     info!(%teacher, local_addr = %stream.local_addr()?, "student registration TCP connected; sending Hello");
     write_envelope(&mut stream, &hello).await.map_err(|error| {
@@ -624,6 +628,7 @@ pub async fn register_student(
         media_udp_port: u32::from(registration.media_udp_port),
         feedback_udp_port: u32::from(registration.feedback_udp_port),
         pointer_overlay: registration.pointer_overlay,
+        multicast: registration.multicast,
     });
     write_envelope(&mut stream, &hello).await?;
     let response = read_envelope(&mut stream).await?;
@@ -692,6 +697,7 @@ async fn handle_media_student(
             endpoint,
             hostname: hello.hostname,
             pointer_overlay: hello.pointer_overlay,
+            multicast: hello.multicast,
         }))
         .map_err(|_| ControlError::ControlClosed)?;
     let _registration = RegisteredStudentGuard {
@@ -793,6 +799,7 @@ mod tests {
                 SocketAddr::V6(_) => unreachable!(),
             },
             StudentRegistration {
+                multicast: false,
                 hostname: "student-01".to_owned(),
                 instance_id: "test-instance".to_owned(),
                 selected_local_ip: Ipv4Addr::new(10, 0, 55, 11),
@@ -816,6 +823,7 @@ mod tests {
         let teacher = tokio::spawn(async move {
             let (stream, peer) = listener.accept().await.unwrap();
             let presentation = StartPresentation {
+                multicast_group: 0,
                 stream_id: 1,
                 width: 640,
                 height: 360,
@@ -834,6 +842,7 @@ mod tests {
                 SocketAddr::V6(_) => unreachable!(),
             },
             StudentRegistration {
+                multicast: false,
                 hostname: "student-01".to_owned(),
                 instance_id: "test-instance".to_owned(),
                 selected_local_ip: Ipv4Addr::LOCALHOST,
@@ -894,6 +903,7 @@ mod tests {
         let (student, _, _) = register_student_for_presentation(
             address,
             StudentRegistration {
+                multicast: false,
                 hostname: "silent-test".into(),
                 instance_id: "silent-test".into(),
                 selected_local_ip: Ipv4Addr::LOCALHOST,

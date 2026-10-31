@@ -71,6 +71,7 @@ pub fn run(
         runtime.block_on(control_transport::register_student_for_presentation(
             SocketAddrV4::new(source_ip, job.port),
             StudentRegistration {
+                multicast: false,
                 hostname: "Classroom relay".into(),
                 instance_id: job.token,
                 selected_local_ip: bind_ip,
@@ -449,6 +450,7 @@ mod tests {
         let (source_events, _source_messages) = mpsc::sync_channel(128);
         let (source_state, source_updates) = watch::channel(Some(RoomPresentation {
             config: protocol::StartPresentation {
+                multicast_group: 0,
                 stream_id: 17,
                 width: 640,
                 height: 480,
@@ -512,6 +514,7 @@ mod tests {
         let (control, id, initial) = control_transport::register_student_for_presentation(
             SocketAddrV4::new(Ipv4Addr::LOCALHOST, class_port),
             StudentRegistration {
+                multicast: false,
                 hostname: "receiver".into(),
                 instance_id: "receiver-auth".into(),
                 selected_local_ip: Ipv4Addr::LOCALHOST,

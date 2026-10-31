@@ -904,17 +904,26 @@ extension _ConsoleShell on _ConsoleState {
               ? GridView.builder(
                   gridDelegate: gridLayout(c, s.rows.length),
                   itemCount: s.rows.length,
-                  itemBuilder: (context, i) =>
-                      fileDrop(s.rows[i], card(s.rows[i])),
+                  itemBuilder: (context, i) => ThumbnailOnScreen(
+                    key: ValueKey('shown-${s.rows[i]['id']}'),
+                    agent: agent,
+                    id: '${s.rows[i]['id']}',
+                    child: fileDrop(s.rows[i], card(s.rows[i])),
+                  ),
                 )
               : ListView.separated(
                   itemCount: s.rows.length,
                   separatorBuilder: (_, i) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) => fileDrop(
-                    s.rows[i],
-                    view == 'compact'
-                        ? compact(s.rows[i])
-                        : card(s.rows[i], list: true),
+                  itemBuilder: (context, i) => ThumbnailOnScreen(
+                    key: ValueKey('shown-${s.rows[i]['id']}'),
+                    agent: agent,
+                    id: '${s.rows[i]['id']}',
+                    child: fileDrop(
+                      s.rows[i],
+                      view == 'compact'
+                          ? compact(s.rows[i])
+                          : card(s.rows[i], list: true),
+                    ),
                   ),
                 ),
         ),

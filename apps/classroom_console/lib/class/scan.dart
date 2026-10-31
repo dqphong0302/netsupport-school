@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../agent.dart';
+import 'visibility.dart';
 
 /// v11 Scan [M108]: cycles through the Students' screens, one or several at a
 /// time, using the live thumbnails the Teacher already receives.
@@ -180,49 +181,54 @@ class _ScanViewState extends State<ScanView> {
 
   Widget _screen(Map<String, dynamic> r) {
     final bytes = widget.agent.images[r['id']];
-    return GestureDetector(
-      onDoubleTap: () => widget.onView(r),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(
-            color: const Color(0xff1f2a37),
-            child: bytes == null
-                ? const Icon(
-                    Icons.desktop_windows_outlined,
-                    color: Colors.white54,
-                  )
-                : Image.memory(
-                    bytes,
-                    fit: BoxFit.contain,
-                    gaplessPlayback: true,
-                  ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              color: const Color(0xaa000000),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${r['name']}',
-                      style: const TextStyle(color: Colors.white),
-                      overflow: TextOverflow.ellipsis,
+    return ThumbnailOnScreen(
+      key: ValueKey('scan-shown-${r['id']}'),
+      agent: widget.agent,
+      id: '${r['id']}',
+      child: GestureDetector(
+        onDoubleTap: () => widget.onView(r),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(
+              color: const Color(0xff1f2a37),
+              child: bytes == null
+                  ? const Icon(
+                      Icons.desktop_windows_outlined,
+                      color: Colors.white54,
+                    )
+                  : Image.memory(
+                      bytes,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
                     ),
-                  ),
-                  TextButton(
-                    onPressed: () => widget.onView(r),
-                    child: const Text('Xem máy'),
-                  ),
-                ],
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                color: const Color(0xaa000000),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${r['name']}',
+                        style: const TextStyle(color: Colors.white),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => widget.onView(r),
+                      child: const Text('Xem máy'),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

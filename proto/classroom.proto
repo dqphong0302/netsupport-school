@@ -28,6 +28,7 @@ message HelloStudent {
   uint32 media_udp_port = 4;
   uint32 feedback_udp_port = 5;
   bool pointer_overlay = 6;   // receiver draws the pointer channel itself
+  bool multicast = 7;         // receiver can join the class multicast group
 }
 
 message WelcomeStudent {
@@ -45,6 +46,7 @@ message StartPresentation {
   uint32 rtp_clock_hz = 7;
   uint32 teacher_media_udp_port = 8;
   bool preserve_aspect = 9; // false = stretch to fill on Windows Student
+  uint32 multicast_group = 10; // IPv4 group, 0 = unicast only
 }
 
 message ReceiverReport {

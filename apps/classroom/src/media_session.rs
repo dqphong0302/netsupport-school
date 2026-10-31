@@ -16,6 +16,11 @@ pub(super) fn publish(
     state: &watch::Sender<Option<RoomPresentation>>,
     recipients: Option<&Arc<std::collections::HashSet<String>>>,
 ) -> Result<()> {
+    let multicast = config
+        .network
+        .multicast_show
+        .then(|| super::multicast::class_group(bind_ip))
+        .flatten();
     publish_with_cursor_policy(
         config,
         bind_ip,
@@ -26,6 +31,7 @@ pub(super) fn publish(
         recipients,
         None,
         None,
+        multicast,
     )
 }
 
@@ -40,6 +46,7 @@ pub(super) fn publish_with_cursor_policy(
     recipients: Option<&Arc<std::collections::HashSet<String>>>,
     cursor: Option<Arc<AtomicBool>>,
     pointer_source: Option<std::sync::mpsc::SyncSender<Box<dyn media_core::PointerSource>>>,
+    multicast: Option<Ipv4Addr>,
 ) -> Result<()> {
     let mut capture = PlatformCapture::new();
     if let Some(cursor) = cursor {
@@ -69,6 +76,7 @@ pub(super) fn publish_with_cursor_policy(
         }
         *current = Some(RoomPresentation {
             config: protocol::StartPresentation {
+                multicast_group: multicast.map_or(0, u32::from),
                 stream_id,
                 width: dimensions.0,
                 height: dimensions.1,
@@ -88,7 +96,7 @@ pub(super) fn publish_with_cursor_policy(
         true
     });
     let result = run_teacher_media_session(
-        config, capture, &socket, dimensions, None, receiver, 0, stream_id, cancel,
+        config, capture, &socket, dimensions, None, receiver, 0, stream_id, cancel, multicast,
     );
     if let Err(error) = &result {
         tracing::error!(stream_id, %error, "teacher media publisher failed");
