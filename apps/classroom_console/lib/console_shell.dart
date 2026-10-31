@@ -342,6 +342,12 @@ extension _ConsoleShell on _ConsoleState {
         label: 'Quản lý\nmáy',
         tooltip: 'Đăng xuất, khởi động lại, tắt máy, clipboard, phần cứng',
         entries: [
+          ToolEntry(
+            'Bật máy (Wake-on-LAN)',
+            icon: ShellAssets.menu('mi_power_on'),
+            onPressed: agent.connected ? wakeStudents : null,
+          ),
+          const ToolEntry.divider(),
           ...powerEntries(s.toolsEnabled, [
             'logout',
             'reboot',
@@ -553,11 +559,14 @@ extension _ConsoleShell on _ConsoleState {
         ...powerEntries(s.toolsEnabled, ['lock', 'unlock']),
         ToolEntry(
           'Quản lý nguồn',
-          children: powerEntries(s.toolsEnabled, [
-            'logout',
-            'reboot',
-            'shutdown',
-          ]),
+          children: [
+            ToolEntry(
+              'Bật máy (Wake-on-LAN)',
+              icon: ShellAssets.menu('mi_power_on'),
+              onPressed: agent.connected ? wakeStudents : null,
+            ),
+            ...powerEntries(s.toolsEnabled, ['logout', 'reboot', 'shutdown']),
+          ],
         ),
         const ToolEntry.divider(),
         ToolEntry(
@@ -1097,5 +1106,49 @@ extension _ConsoleShell on _ConsoleState {
             : null,
       ),
     ];
+  }
+
+  /// v11 Power On [M58]: wakes the offline Students that are selected (or
+  /// in the open group) using the MAC addresses they reported earlier.
+  Future<void> wakeStudents() async {
+    final offline = [
+      for (final r in agent.students)
+        if (r['online'] != true &&
+            (selected.isEmpty ? inGroup(r) : selected.contains(r['id'])))
+          '${r['id']}',
+    ];
+    final macs = knownMacs;
+    final known = [
+      for (final id in offline)
+        if (macs[id] != null) macs[id]!,
+    ];
+    final messenger = ScaffoldMessenger.of(context);
+    if (offline.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Không có máy offline nào để bật')),
+      );
+      return;
+    }
+    if (known.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Chưa biết địa chỉ MAC: máy cần kết nối với bản Student mới ít nhất một lần',
+          ),
+        ),
+      );
+      return;
+    }
+    final result = await agent.request('wake', input: {'macs': known});
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          result['ok'] == true
+              ? 'Đã gửi lệnh bật máy tới ${known.length} máy'
+                    '${known.length < offline.length ? ' (${offline.length - known.length} máy chưa biết MAC)' : ''}'
+              : agent.error ?? Agent.failure(result),
+        ),
+      ),
+    );
   }
 }

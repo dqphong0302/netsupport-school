@@ -1032,9 +1032,36 @@ class _ConsoleState extends State<Console> with WindowListener {
     );
   }
 
+  /// Saves each Student's MAC address (reported while online) so Wake-on-LAN
+  /// still works after the Teacher restarts.
+  void rememberMacs() {
+    final caps = (agent.state['tools'] as Map? ?? const {})['capabilities'];
+    if (caps is! Map || !loadedView) return;
+    final known = knownMacs;
+    final seen = {
+      for (final e in caps.entries)
+        if (e.value is Map && (e.value as Map)['mac'] is String)
+          '${e.key}': (e.value as Map)['mac'] as String,
+    };
+    if (seen.entries.every((e) => known[e.key] == e.value)) return;
+    agent.savePreferences({
+      'macs': {...known, ...seen},
+    });
+  }
+
+  Map<String, String> get knownMacs {
+    final saved = agent.preferences['macs'];
+    return {
+      if (saved is Map)
+        for (final e in saved.entries)
+          if (e.value is String) '${e.key}': e.value as String,
+    };
+  }
+
   void changed() {
     announceEvidence();
     announceHelp();
+    rememberMacs();
     if (!loadedView && agent.connected) {
       view =
           agent.preferences['view'] as String? ??

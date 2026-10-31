@@ -349,3 +349,23 @@ mod tests {
         );
     }
 }
+
+/// MAC address (`aa:bb:cc:dd:ee:ff`, absent when the OS reports none) and the
+/// IPv4 subnet broadcast address of the interface that owns `address`; used
+/// for Wake-on-LAN.
+#[must_use]
+pub fn interface_details(address: Ipv4Addr) -> Option<(Option<String>, Ipv4Addr)> {
+    get_interfaces().into_iter().find_map(|interface| {
+        let net = interface.ipv4.iter().find(|net| net.addr() == address)?;
+        let mac = interface
+            .mac_addr
+            .map(|m| {
+                format!(
+                    "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                    m.0, m.1, m.2, m.3, m.4, m.5
+                )
+            })
+            .filter(|mac| mac != "00:00:00:00:00:00");
+        Some((mac, net.broadcast()))
+    })
+}

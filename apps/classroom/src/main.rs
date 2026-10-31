@@ -89,6 +89,7 @@ mod text_editor;
 mod udp_ingress;
 mod udp_sender;
 mod vscode_control;
+mod wake_on_lan;
 #[cfg(windows)]
 mod win_compat;
 use process_metrics::ProcessMetrics;

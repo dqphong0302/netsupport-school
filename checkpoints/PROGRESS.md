@@ -1,3 +1,27 @@
+## 2026-10-31 — Batch 3: Student on Windows 7 x64, Wake-on-LAN
+
+Plan and measured import findings: docs/36_BATCH3_WIN7_WOL_PLAN.md.
+
+- `scripts/build-student-win7.sh` builds ClassroomStudent.exe for
+  `x86_64-win7-windows-gnu` (nightly-2026-10-20 + build-std, MinGW-w64) and
+  packages it in dist/student-win7 with the Win7 shim DLLs.
+- `scripts/check-win7-imports.py` rejects imports Windows 7 lacks. The
+  package passes; the standard x86_64-pc-windows-gnu build is rejected
+  (ProcessPrng, WaitOnAddress, Win10 DPI APIs, d3dcompiler_47), which shows
+  the check works.
+- Win10 DPI APIs and D3DCompile are resolved at run time; WinRT/combase and
+  shcore imports from the `windows` crates are satisfied on Win7 by
+  `crates/win7-shims` (one DLL under four names, Win7 only).
+- GDI BitBlt capture replaces DXGI Desktop Duplication on Windows < 8 or
+  when duplication is unsupported.
+- Wake-on-LAN: Students report their MAC; the Teacher keeps it in its
+  preferences and sends magic packets to the subnet broadcast (ports 9, 7).
+  Interface lookup and broadcast send/receive checked on the dev Mac.
+- Tests: Rust workspace and 175/175 Flutter pass; Windows cross-check passes.
+- Not verified on real Windows 7: start-up, shims, GDI capture, the D3D11
+  renderer (needs Platform Update KB2670838 and a bundled
+  d3dcompiler_47.dll), UCRT prerequisite KB2999226, a woken PC.
+
 ## 2026-10-30 — Batch 2: groups, layout, Scan, Blank, help, chat, register
 
 Plan: docs/35_BATCH2_CLASS_PLAN.md.

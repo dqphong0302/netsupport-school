@@ -1608,7 +1608,7 @@ fn serve(
             }
         }
         if let Some(c) = &capability {
-            st.capabilities.insert(hello.student.clone(), json!({"hardware":c["hardware"],"monitoring_badge":c["monitoring_badge"],"terminal":c["terminal"],"dev_update":c["dev_update"],"connection_popup":c["connection_popup"],"fs":c["fs"],"screenshot":c["screenshot"],"recording":c["recording"],"website":c["website"],"launch":c["launch"],"power":c["power"],"guard":c["guard"],"copilot_network":c["copilot_network"],"activity":c["activity"],"vscode":c["vscode"],"vscode_list":c["vscode_list"],"apps":c["apps"],"apps_blocked":c["apps_blocked"],"apps_policy":c["apps_policy"],"internet":c["internet"],"internet_fp":c["internet_fp"],"vscode_fp":c["vscode_fp"],"copilot_blocked":c["copilot_blocked"],"os":c["os"],"arch":c["arch"],"build":c["build"],"pid":c["pid"]}));
+            st.capabilities.insert(hello.student.clone(), json!({"hardware":c["hardware"],"monitoring_badge":c["monitoring_badge"],"terminal":c["terminal"],"dev_update":c["dev_update"],"connection_popup":c["connection_popup"],"fs":c["fs"],"screenshot":c["screenshot"],"recording":c["recording"],"website":c["website"],"launch":c["launch"],"power":c["power"],"guard":c["guard"],"copilot_network":c["copilot_network"],"activity":c["activity"],"vscode":c["vscode"],"vscode_list":c["vscode_list"],"apps":c["apps"],"apps_blocked":c["apps_blocked"],"apps_policy":c["apps_policy"],"internet":c["internet"],"internet_fp":c["internet_fp"],"vscode_fp":c["vscode_fp"],"copilot_blocked":c["copilot_blocked"],"mac":c["mac"],"os":c["os"],"arch":c["arch"],"build":c["build"],"pid":c["pid"]}));
         }
         g
     };
@@ -2250,6 +2250,12 @@ pub fn student(
                     capabilities["locked"] = json!(u8::from(lock.is_some()));
                     capabilities["blanked"] = json!(u8::from(lock.is_some_and(|l| l.blank)));
                     capabilities["blank"] = json!(1);
+                    // Lets the Teacher wake this computer later (Wake-on-LAN).
+                    if let Ok(std::net::SocketAddr::V4(local)) = s.local_addr() {
+                        if let Some((Some(mac), _)) = platform::interface_details(*local.ip()) {
+                            capabilities["mac"] = json!(mac);
+                        }
+                    }
                     capabilities["notes"] = json!(1);
                     capabilities["clipboard_blocked"] = json!(u8::from(inbox.clipboard_blocked()));
                     capabilities["hardware"] =

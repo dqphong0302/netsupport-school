@@ -1367,6 +1367,23 @@ pub(super) fn run(
                             None => Err("Missing enabled flag"),
                         }
                     }
+                    "wake" => {
+                        let macs: Vec<String> = command.input["macs"]
+                            .as_array()
+                            .map(|list| {
+                                list.iter()
+                                    .filter_map(|m| m.as_str().map(str::to_owned))
+                                    .take(256)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        super::wake_on_lan::wake(bind_ip, &macs)
+                            .map(|_| ())
+                            .map_err(|e| {
+                                warn!(error=%e, "Wake-on-LAN failed");
+                                "Could not send Wake-on-LAN packets"
+                            })
+                    }
                     "tool_help_clear" => {
                         tools_hub.clear_help(&command.selected);
                         Ok(())

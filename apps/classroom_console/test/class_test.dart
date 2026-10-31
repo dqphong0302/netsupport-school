@@ -223,6 +223,42 @@ void main() {
     await settleTimers(tester);
   });
 
+  testWidgets('Wake-on-LAN uses the MAC a Student reported while online', (
+    tester,
+  ) async {
+    final agent = await pump(
+      tester,
+      tools: {
+        'capabilities': {
+          '0': {'mac': 'aa:bb:cc:dd:ee:01'},
+          '3': {'mac': 'aa:bb:cc:dd:ee:04'},
+        },
+      },
+    );
+    agent.notifyListeners();
+    await tester.pump();
+    agent.notifyListeners();
+    await tester.pump();
+    expect(agent.preferences['macs'], {
+      '0': 'aa:bb:cc:dd:ee:01',
+      '3': 'aa:bb:cc:dd:ee:04',
+    });
+    // Máy 4 goes offline; the MAC stays known and wakes it.
+    (agent.state['students'] as List)[3]['online'] = false;
+    ((agent.state['tools'] as Map)['capabilities'] as Map).remove('3');
+    agent.notifyListeners();
+    await tester.pumpAndSettle();
+    await openTool(tester, 'manage');
+    await tapMenuItem(tester, 'Bật máy (Wake-on-LAN)');
+    expect(agent.requests.last.$1, 'wake');
+    expect(agent.requests.last.$3?['macs'], ['aa:bb:cc:dd:ee:04']);
+    expect(
+      find.textContaining('Đã gửi lệnh bật máy tới 1 máy'),
+      findsOneWidget,
+    );
+    await settleTimers(tester);
+  });
+
   testWidgets('right-click on an icon still opens the Student menu', (
     tester,
   ) async {
