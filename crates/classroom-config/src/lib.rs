@@ -661,6 +661,33 @@ impl Config {
         out
     }
 
+    /// Settings for a class Show (docs/39 B3). With multicast the class is one
+    /// audience for the bandwidth share. Without a chosen cap, a known link
+    /// speed caps the Show at 60 % of the Teacher port.
+    #[must_use]
+    pub fn for_class(&self, recipients: usize, multicast: bool, link_mbps: Option<u32>) -> Self {
+        let mut chosen = self.clone();
+        if chosen.performance.bandwidth_cap_mbps == 0 {
+            if let Some(link) = link_mbps {
+                chosen.performance.bandwidth_cap_mbps = (link * 60 / 100).clamp(2, 10_000);
+            }
+        }
+        chosen.for_stream(if multicast { 1 } else { recipients })
+    }
+
+    /// How many Students may download a sent file at once: about 30 % of the
+    /// Teacher link at `transfer.rate_kib_s` each (2 when the link is unknown).
+    #[must_use]
+    pub fn file_slots(&self, link_mbps: Option<u32>) -> usize {
+        let Some(link) = link_mbps else {
+            return 2;
+        };
+        let budget_kib_s = u64::from(link) * 1_000_000 * 30 / 100 / 8 / 1024;
+        usize::try_from(budget_kib_s / u64::from(self.transfer.rate_kib_s.max(1)))
+            .unwrap_or(usize::MAX)
+            .clamp(1, 16)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn validate(&self) -> Result<(), ConfigError> {
         if !(1..=4096).contains(&self.tools.max_file_mb) {
@@ -1232,6 +1259,46 @@ mod tests {
         crowded.validate().unwrap();
         // Zero recipients behaves as one.
         assert!(c.for_stream(0).video.target_bitrate_kbps >= 300);
+    }
+
+    #[test]
+    fn class_show_uses_link_speed_and_multicast_audience() {
+        let c = base();
+        // 150 unicast Students on 100 Mbps: 60 Mbps x 0.75 / 150 = 300 kbps.
+        let unicast = c.for_class(150, false, Some(100));
+        assert_eq!(unicast.video.target_bitrate_kbps, 300);
+        assert_eq!((unicast.video.width, unicast.video.height), (640, 360));
+        // Multicast: the class is one audience, the picture stays as chosen.
+        let multicast = c.for_class(150, true, Some(100));
+        assert_eq!(multicast.video.width, c.video.width);
+        assert_eq!(
+            multicast.video.target_bitrate_kbps,
+            c.video.target_bitrate_kbps
+        );
+        // Unknown link and no cap: nothing changes.
+        assert_eq!(
+            c.for_class(150, false, None).video.target_bitrate_kbps,
+            c.video.target_bitrate_kbps
+        );
+        // A cap the Teacher chose wins over the link speed.
+        let mut capped = c.clone();
+        capped.performance.bandwidth_cap_mbps = 30;
+        assert_eq!(
+            capped
+                .for_class(40, false, Some(1000))
+                .video
+                .target_bitrate_kbps,
+            capped.for_stream(40).video.target_bitrate_kbps
+        );
+    }
+
+    #[test]
+    fn file_slots_follow_the_link() {
+        let c = base(); // 1000 KiB/s per file
+        assert_eq!(c.file_slots(None), 2);
+        assert_eq!(c.file_slots(Some(100)), 3);
+        assert_eq!(c.file_slots(Some(1000)), 16);
+        assert_eq!(c.file_slots(Some(10)), 1);
     }
 
     #[test]

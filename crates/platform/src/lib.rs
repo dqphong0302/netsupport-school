@@ -350,6 +350,18 @@ mod tests {
     }
 }
 
+/// Link speed in Mbit/s of the interface that owns `address`, when the OS
+/// reports one (docs/39 B3).
+#[must_use]
+pub fn link_mbps(address: Ipv4Addr) -> Option<u32> {
+    get_interfaces()
+        .into_iter()
+        .find(|interface| interface.ipv4.iter().any(|net| net.addr() == address))
+        .and_then(|interface| interface.transmit_speed.or(interface.receive_speed))
+        .and_then(|bps| u32::try_from(bps / 1_000_000).ok())
+        .filter(|mbps| *mbps > 0)
+}
+
 /// MAC address (`aa:bb:cc:dd:ee:ff`, absent when the OS reports none) and the
 /// IPv4 subnet broadcast address of the interface that owns `address`; used
 /// for Wake-on-LAN.
