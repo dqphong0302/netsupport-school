@@ -342,6 +342,7 @@ pub async fn register_student_for_presentation(
         feedback_udp_port: u32::from(registration.feedback_udp_port),
         pointer_overlay: registration.pointer_overlay,
         multicast: registration.multicast,
+        secure: CIPHER.get().is_some(),
     });
     info!(%teacher, local_addr = %stream.local_addr()?, "student registration TCP connected; sending Hello");
     write_envelope(&mut stream, &hello).await.map_err(|error| {
@@ -629,6 +630,7 @@ pub async fn register_student(
         feedback_udp_port: u32::from(registration.feedback_udp_port),
         pointer_overlay: registration.pointer_overlay,
         multicast: registration.multicast,
+        secure: CIPHER.get().is_some(),
     });
     write_envelope(&mut stream, &hello).await?;
     let response = read_envelope(&mut stream).await?;
@@ -649,6 +651,7 @@ async fn handle_student(
     let Some(Payload::HelloStudent(hello)) = envelope.payload else {
         return Err(ControlError::UnexpectedMessage);
     };
+    check_secure(&hello)?;
     info!(
         client_id,
         %peer,
@@ -745,12 +748,41 @@ fn media_endpoint_ip(peer: SocketAddr, advertised: Option<Ipv4Addr>) -> Ipv4Addr
     }
 }
 
+/// Room-key protection for the control channel. Set once by the app at
+/// startup; every control connection (Teacher listener, Student client, room
+/// and reverse-publisher paths) then frames bodies as AEAD records.
+static CIPHER: std::sync::OnceLock<std::sync::Arc<classroom_crypto::ChannelKey>> =
+    std::sync::OnceLock::new();
+
+pub fn install_cipher(cipher: std::sync::Arc<classroom_crypto::ChannelKey>) {
+    let _ = CIPHER.set(cipher);
+}
+
+static REQUIRE_SECURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Refuse a Student that did not present the room key. Set from
+/// `security.mode = required`.
+pub fn require_secure(required: bool) {
+    REQUIRE_SECURE.store(required, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn check_secure(hello: &protocol::HelloStudent) -> Result<(), ControlError> {
+    if REQUIRE_SECURE.load(std::sync::atomic::Ordering::Relaxed) && !hello.secure {
+        return Err(ControlError::UnexpectedMessage);
+    }
+    Ok(())
+}
+
 async fn write_envelope(
     stream: &mut (impl AsyncWrite + Unpin),
     envelope: &Envelope,
 ) -> Result<(), ControlError> {
     let body = envelope.encode_to_vec();
-    if body.len() > MAX_CONTROL_FRAME_BYTES {
+    let body = match CIPHER.get() {
+        Some(cipher) => cipher.seal(&body),
+        None => body,
+    };
+    if body.len() > MAX_CONTROL_FRAME_BYTES + classroom_crypto::OVERHEAD {
         return Err(ControlError::FrameTooLarge(body.len()));
     }
     let length = u32::try_from(body.len()).map_err(|_| ControlError::FrameTooLarge(body.len()))?;
@@ -764,11 +796,17 @@ async fn write_envelope(
 
 async fn read_envelope(stream: &mut (impl AsyncRead + Unpin)) -> Result<Envelope, ControlError> {
     let length = stream.read_u32().await? as usize;
-    if length > MAX_CONTROL_FRAME_BYTES {
+    if length > MAX_CONTROL_FRAME_BYTES + classroom_crypto::OVERHEAD {
         return Err(ControlError::FrameTooLarge(length));
     }
     let mut body = vec![0_u8; length];
     stream.read_exact(&mut body).await?;
+    let body = match CIPHER.get() {
+        Some(cipher) => cipher
+            .open(&body)
+            .map_err(|_| ControlError::FrameTooLarge(length))?,
+        None => body,
+    };
     Ok(Envelope::decode(body.as_slice())?)
 }
 

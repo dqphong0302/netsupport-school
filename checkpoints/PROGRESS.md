@@ -5637,3 +5637,131 @@ from this tree is required for Linux dev updates and Ubuntu app policies (old Te
 were NOT produced (Mac target dir has a rustc mismatch; tests used a separate target dir).
 Not done: Guard/Hardware/VS Code/Recording/Activity, Flutter-console Observe/class-share E2E,
 installer/autostart, reboot/shutdown/logout runtime test.
+
+## LAN inventory + parallel run with NetSupport (2026-11-02)
+
+Changed: added `docs/40_LAN_DEPLOY_AND_NETSUPPORT_COEXISTENCE.md` (connection
+spec, deployment, reproduce commands, capacity limits). No source changes; the
+tree is clean at `f45c6d6`. Built paired Teacher + Student at label
+`parallel-ns-20261102-112959` from macOS; Flutter auto-edited the macOS pod/
+xcodeproj files and those edits were reverted.
+
+Verified on the real room LAN `192.168.9.0/24`: `M1-GV` (`192.168.9.105`) and
+`M1-065` (`192.168.9.108`) run NetSupport (TCP 5405/5040, handshake returns the
+machine name); `192.168.9.2` and `192.168.9.252` are Windows without NetSupport.
+Installed Classroom Student on `M1-065`; roster online, thumbnail 960x540,
+class Show ran ~10 s: capture 29.7 fps, encode 27.1 fps p50 13.5 ms, Student
+decode 26.9 fps / render 23.9 fps, 0 % loss, 0 missing packets. NetSupport 5405
+stayed open afterwards, so both coexist on one PC.
+
+Risks: Teacher ran over Wi-Fi, one Student, static content; this is a functional
+check only, not acceptance. `pointer_send_errors=110` and render 3 fps below
+decode are unexplained. DXGI duplication while the NetSupport Tutor captures,
+Control with NetSupport active, Win7 x64 in this room, and the 100-PC multicast
+budget are all unverified.
+
+Next: exercise Control on `M1-065`, compare with NetSupport open/locked, then
+re-measure on wired 1 Gbps with real text/scrolling content.
+
+## 5 GiB transfer limit + file/launch/lock verified (2026-11-02)
+
+Changed: per-file ceiling raised from 4 GiB to 5 GiB (`MAX_FILE` /
+`MAX_FILE_MB` in `classroom_tools.rs`, filter clamp in `file_tree.rs`, the two
+hard-coded 4096 filters in `fs_jobs.rs`) so a 2 GB file fits with headroom.
+`tools.max_file_mb` default is now 5120 and validation is `1..5120`; the Flutter
+settings page, collect-file dropdown, `config/default.toml`, docs 14/30/40 and
+the Windows lifecycle check were updated to match. No transfer-rate change:
+`[transfer] rate_kib_s` stays 1000 (2 GB takes ~35 min).
+
+Verified: `cargo test -p classroom-config --lib` 17 passed; `cargo test -p
+classroom-app --bin Classroom` 345 passed, 2 ignored; `flutter analyze` only the
+pre-existing `use_super_parameters` info in `test/observe_test.dart`. Paired
+build `5gb-20261102-121922` (macOS Teacher, macOS Student, Windows x64 Student
+ZIP); Flutter's macOS pod/xcodeproj edits reverted again.
+
+Runtime on `M1-065` with the new Teacher: `fs_transfer` push completed (1/1
+file, 147 441 bytes), `fs_list` saw the file, `tool_launch` executed it and it
+wrote a marker file, `tool_power op=lock` showed the Student in `tools.locked`
+and `op=unlock` cleared it. Teacher restarted itself from IPC `quit` and the
+Student reconnected automatically; thumbnail RTT 54-79 ms.
+
+Risks: the 5 GiB path was not exercised with a real 2 GB payload; the installed
+Student on `M1-065` is still the pre-change build (needed for >4 GiB only, 2 GB
+works). Lock while NetSupport is active is still untested. Probe files remain in
+`%LOCALAPPDATA%\Temp\classroom-probe` on that machine.
+
+Next: update the Student build on the lab PCs from the new share (port 8080) and
+send one real 2 GB file end to end.
+
+## Secure channels stage 1: media AES-GCM (2026-11-02)
+
+Changed: new `crates/classroom-crypto` (HKDF-SHA256 per channel, AES-256-GCM via
+`ring`, self-contained `salt(8)||counter(4)||ciphertext||tag(16)` records, 4
+unit tests). `media-transport` seals RTP payloads when a `ChannelKey` is
+attached and shrinks the fragment budget by `OVERHEAD`; `udp_ingress` opens the
+payload before depacketizing. Config gains `[security] mode/room_key`;
+`classroom-bootstrap.toml` carries the room key so a downloaded Student derives
+the same key. `security.mode = required` is rejected until the TCP channels are
+done.
+
+Verified: `cargo test -p classroom-crypto` 4 pass; `cargo test -p media-transport`
+24 pass (includes encrypted fragmentation round-trip, nonce uniqueness, tamper
+rejection); `cargo test -p classroom-app --bin Classroom` 345 pass, 2 ignored;
+`classroom-config` 17 pass. Not measured on the wire yet.
+
+Risks: media Student→Teacher (Share/Observe) is still plaintext, as are control,
+monitoring, tools and feedback. Do not enable `media` for a class until that is
+understood; `required` is blocked on purpose.
+
+Next: encrypt feedback and the Student presenter packetizer, then wrap the three
+TCP framings, add the `secure` hello flag and version bump, expose the mode and
+key fingerprint in Settings, then measure bandwidth/latency before enabling.
+
+## Secure channels: all classroom channels encrypted (2026-11-02)
+
+Changed: `crates/classroom-crypto` now backs every channel. Added
+`apps/classroom/src/security.rs` (one room key, HKDF per channel, installed
+once at startup; `off` leaves framing untouched). Encrypted: RTP payloads in
+`media-transport` (also used by the Student presenter path via
+`run_teacher_media_session`, and relayed as ciphertext by `student_broadcast`),
+`udp_ingress` decryption, control frames in `control-transport` (this also
+covers receiver reports, NACK and keyframe requests), monitoring frames, tools
+ToolPackets, and raw file blocks (`send_blob`/`read_blob`). Bootstrap carries
+`room_key`; the Student switches itself to encrypted mode when the key is
+present. `security.mode = required` is now accepted.
+
+Verified: crypto 4, media-transport 24, control-transport 14, classroom-config
+17, classroom-app 345 (2 ignored); `cargo fmt` clean. No wire measurement yet.
+
+Risks: the pointer channel stays plaintext (cursor position only); the CLI
+`observation::receive` path does not decrypt; there is no `secure` hello flag or
+version bump, so an old Student fails with a decryption error instead of a clear
+message; Settings has no mode/fingerprint UI. Enabling encryption makes every
+existing Student build unable to connect, so generate a key, rebuild, update all
+Students, then set `required`.
+
+Next: pointer channel, hello/version, Settings UI, then measure bandwidth and
+latency before enabling in class.
+
+## Secure channels completed: pointer, handshake, build (2026-11-02)
+
+Changed: pointer payloads sealed with their own derived key and opened in
+`udp_ingress`; `PROTOCOL_VERSION` 8 -> 9; `HelloStudent.secure` added and set by
+the client when a key is installed; `control_transport::require_secure` rejects a
+Student without the key when `security.mode = required`; Teacher state exposes
+`security: {mode, fingerprint}` and Settings shows the mode read-only. Paired
+release built as `secure-20261102-155852` (macOS Teacher + macOS Student + Windows
+x64 Student ZIP).
+
+Verified: crypto 4, media-transport 24, control-transport 14, classroom-config
+17, classroom-app 345 (2 ignored; one earlier run had a single flaky failure that
+did not reproduce), `flutter analyze` clean apart from the existing
+`test/observe_test.dart` info. Windows Student cross-build and host release both
+succeed.
+
+Risks: still not measured with encryption on; the CLI `observation::receive`
+path does not decrypt; enabling `required` disconnects every Student that has not
+received the new build.
+
+Next: generate a key, rebuild/share, update all Students, then run the 1-machine
+functional pass and a wired bandwidth/latency comparison with mode off vs on.

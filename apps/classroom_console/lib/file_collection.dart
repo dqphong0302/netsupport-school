@@ -249,7 +249,7 @@ class _CollectDialogState extends State<_CollectDialog> {
                       value: maxMb,
                       isDense: true,
                       items: [
-                        for (final mb in [10, 50, 200, 1000, 4000])
+                        for (final mb in [10, 50, 200, 1000, 4000, 5120])
                           DropdownMenuItem(value: mb, child: Text('$mb MB')),
                       ],
                       onChanged: busy

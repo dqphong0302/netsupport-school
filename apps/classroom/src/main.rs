@@ -71,6 +71,7 @@ mod quality;
 mod refinement;
 mod remote_input;
 mod remote_terminal;
+mod security;
 mod startup;
 mod stream_profile;
 mod student_bootstrap;
@@ -445,6 +446,12 @@ async fn run(
     if let Some(bootstrap) = &bootstrap {
         config.network.teacher_ip = bootstrap.teacher_ip;
         config.network.control_port = bootstrap.control_port;
+        if let Some(key) = &bootstrap.room_key {
+            config.security.room_key.clone_from(key);
+            if config.security.mode == "off" {
+                "media".clone_into(&mut config.security.mode);
+            }
+        }
         config.tools.connection_popup = bootstrap.connection_popup;
     }
     if student_only || matches!(cli.role, Some(CliRole::Student)) {
@@ -613,6 +620,7 @@ async fn run(
         return Ok(());
     }
 
+    security::install(&config)?;
     let role = choose_role(&config.app.role)?;
     match role {
         Role::Teacher => {
@@ -1341,6 +1349,9 @@ fn run_teacher_media_inner(
     info!(codec = %video_codec, max_fps = config.video.max_fps, bitrate_kbps = config.video.target_bitrate_kbps, encoder = %encoder_descriptor.name, "media session codec profile");
     let mut packetizer =
         H264Packetizer::with_codec(protocol::presentation_ssrc(stream_id), video_codec);
+    if let Some(cipher) = security::media() {
+        packetizer = packetizer.with_cipher(std::sync::Arc::clone(cipher));
+    }
     // O1: separate pointer channel. Capture keeps compositing the pointer until
     // every registered receiver says it draws the channel itself.
     let pointer_composite = std::sync::Arc::new(AtomicBool::new(true));
@@ -2571,6 +2582,9 @@ fn run_student_media_loop(
     // initialization and destruction happen entirely on the receive/decode worker.
     socket.set_read_timeout(Some(Duration::from_millis(5)))?;
     let ingress = Mutex::new(udp_ingress::IngressState::default());
+    if let Some(cipher) = security::media() {
+        ingress.lock().unwrap().cipher = Some(std::sync::Arc::clone(cipher));
+    }
     let observe_metrics = observation
         .as_ref()
         .map(|_| Mutex::new(observation::ReceiverMetrics::default()));

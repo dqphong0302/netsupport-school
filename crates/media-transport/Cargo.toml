@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 media-core = { path = "../media-core" }
+classroom-crypto = { path = "../classroom-crypto" }
 thiserror.workspace = true
 
 [lints]

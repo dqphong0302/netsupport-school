@@ -101,7 +101,7 @@ class _TeacherSettingsDialogState extends State<TeacherSettingsDialog> {
   void initState() {
     super.initState();
     maxFile = TextEditingController(
-      text: '${section('tools')['max_file_mb'] ?? 300}',
+      text: '${section('tools')['max_file_mb'] ?? 5120}',
     );
     params = ParamStore(
       settings: Map<String, dynamic>.from(effective),
@@ -337,10 +337,10 @@ class _TeacherSettingsDialogState extends State<TeacherSettingsDialog> {
       return;
     }
     final limit = int.tryParse(maxFile.text.trim());
-    if (limit == null || limit < 1 || limit > 4096) {
+    if (limit == null || limit < 1 || limit > 5120) {
       setState(() {
         page = 3;
-        error = 'Giới hạn tệp phải từ 1 đến 4096 MB.';
+        error = 'Giới hạn tệp phải từ 1 đến 5120 MB.';
       });
       return;
     }
@@ -643,6 +643,10 @@ class _TeacherSettingsDialogState extends State<TeacherSettingsDialog> {
           'Kết nối',
           'Học viên kết nối tới máy này. Dùng cùng một cổng điều khiển trên mọi máy.',
         ),
+        note(
+          'Mã hoá kênh: ${section('security')['mode'] ?? 'off'}. '
+          'Đổi trong [security] của cấu hình rồi khởi động lại Teacher.',
+        ),
         field(
           ip,
           'Địa chỉ IPv4 của giảng viên',
@@ -760,9 +764,9 @@ class _TeacherSettingsDialogState extends State<TeacherSettingsDialog> {
           'Truyền tệp',
           'Kéo thả tệp hoặc thư mục vào cửa sổ Quan sát/Điều khiển. Thư mục được gửi dưới dạng ZIP; học viên nhận trên Desktop.',
         ),
-        field(maxFile, 'Dung lượng tệp tối đa (MB)', hint: '300'),
+        field(maxFile, 'Dung lượng tệp tối đa (MB)', hint: '5120'),
         note(
-          'Áp dụng cho mỗi tệp hoặc mỗi ZIP hoàn chỉnh. Phạm vi: 1–4096 MB.',
+          'Áp dụng cho mỗi tệp hoặc mỗi ZIP hoàn chỉnh. Phạm vi: 1–5120 MB.',
         ),
         const SizedBox(height: 8),
         ParamPageView(store: params, page: pageTransfer),

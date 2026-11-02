@@ -385,6 +385,7 @@ dependencies = [
  "capture-windows-dxgi",
  "clap",
  "classroom-config",
+ "classroom-crypto",
  "classroom-store",
  "codec-macos-vt",
  "codec-windows-mf",
@@ -437,9 +438,19 @@ dependencies = [
 name = "classroom-config"
 version = "1.2.0"
 dependencies = [
+ "classroom-crypto",
  "serde",
  "thiserror 2.0.20",
  "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "classroom-crypto"
+version = "1.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -504,6 +515,7 @@ dependencies = [
 name = "control-transport"
 version = "1.2.0"
 dependencies = [
+ "classroom-crypto",
  "media-core",
  "prost",
  "protocol",
@@ -1489,6 +1501,7 @@ dependencies = [
 name = "media-transport"
 version = "1.2.0"
 dependencies = [
+ "classroom-crypto",
  "media-core",
  "thiserror 2.0.20",
 ]

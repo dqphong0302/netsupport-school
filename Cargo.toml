@@ -4,6 +4,7 @@ members = [
     "crates/app-core",
     "crates/capture-macos-sck",
     "crates/classroom-config",
+    "crates/classroom-crypto",
     "crates/classroom-store",
     "crates/codec-macos-vt",
     "crates/codec-windows-mf",

@@ -33,6 +33,29 @@ pub struct Config {
     pub activity: ActivityConfig,
     #[serde(default)]
     pub transfer: TransferConfig,
+    #[serde(default)]
+    pub security: SecurityConfig,
+}
+
+/// Wire protection for classroom channels. `mode`: `off` (plaintext), `media`
+/// (encrypt screen media only), `required` (encrypt every channel; Students
+/// without the room key are refused). The key is one base64-encoded 32-byte
+/// value shared by the Teacher and its Students.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SecurityConfig {
+    pub mode: String,
+    pub room_key: String,
+}
+impl SecurityConfig {
+    #[must_use]
+    pub fn encrypted_media(&self) -> bool {
+        matches!(self.mode.as_str(), "media" | "required")
+    }
+    #[must_use]
+    pub fn requires_secure_peer(&self) -> bool {
+        self.mode == "required"
+    }
 }
 
 /// Student screen recording quality, storage and safety limits. Quality values
@@ -265,7 +288,7 @@ pub struct ToolsConfig {
 impl Default for ToolsConfig {
     fn default() -> Self {
         Self {
-            max_file_mb: 300,
+            max_file_mb: 5 * 1024,
             connection_popup: false,
             recording_max_minutes: 60,
         }
@@ -690,9 +713,26 @@ impl Config {
 
     #[allow(clippy::too_many_lines)]
     fn validate(&self) -> Result<(), ConfigError> {
-        if !(1..=4096).contains(&self.tools.max_file_mb) {
+        if !matches!(self.security.mode.as_str(), "off" | "media" | "required") {
             return Err(ConfigError::Validation(
-                "tools.max_file_mb must be 1..4096".into(),
+                "security.mode must be off, media or required".into(),
+            ));
+        }
+        if self.security.mode == "required" {
+            return Err(ConfigError::Validation(
+                "security.mode = required is not implemented yet; only media is encrypted".into(),
+            ));
+        }
+        if self.security.mode != "off"
+            && classroom_crypto::RoomKey::from_base64(&self.security.room_key).is_err()
+        {
+            return Err(ConfigError::Validation(
+                "security.room_key must be base64 for exactly 32 bytes".into(),
+            ));
+        }
+        if !(1..=5120).contains(&self.tools.max_file_mb) {
+            return Err(ConfigError::Validation(
+                "tools.max_file_mb must be 1..5120".into(),
             ));
         }
         if !(5..=480).contains(&self.tools.recording_max_minutes) {
@@ -1029,12 +1069,12 @@ mod tests {
     #[test]
     fn file_transfer_limit_defaults_and_bounds() {
         let mut config: Config = toml::from_str(EMBEDDED_DEFAULTS).unwrap();
-        assert_eq!(config.tools.max_file_mb, 300);
-        for valid in [1, 300, 4096] {
+        assert_eq!(config.tools.max_file_mb, 5 * 1024);
+        for valid in [1, 300, 5120] {
             config.tools.max_file_mb = valid;
             config.validate().unwrap();
         }
-        for invalid in [0, 4097] {
+        for invalid in [0, 5121] {
             config.tools.max_file_mb = invalid;
             assert!(config.validate().is_err());
         }

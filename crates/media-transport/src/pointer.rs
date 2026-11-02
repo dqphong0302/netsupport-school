@@ -37,13 +37,28 @@ fn from_unit(bytes: [u8; 2]) -> f32 {
 pub struct PointerPacketizer {
     ssrc: u32,
     sequence: u16,
+    cipher: Option<Arc<classroom_crypto::ChannelKey>>,
 }
 impl PointerPacketizer {
     #[must_use]
     pub const fn new(ssrc: u32) -> Self {
-        Self { ssrc, sequence: 0 }
+        Self {
+            ssrc,
+            sequence: 0,
+            cipher: None,
+        }
+    }
+    /// Encrypt pointer payloads with the room pointer key.
+    #[must_use]
+    pub fn with_cipher(mut self, cipher: Arc<classroom_crypto::ChannelKey>) -> Self {
+        self.cipher = Some(cipher);
+        self
     }
     fn packet(&mut self, payload: Vec<u8>, timestamp_ms: u32) -> Vec<u8> {
+        let payload = match &self.cipher {
+            Some(cipher) => cipher.seal(&payload),
+            None => payload,
+        };
         let packet = RtpPacket {
             marker: true,
             payload_type: POINTER_PAYLOAD_TYPE,

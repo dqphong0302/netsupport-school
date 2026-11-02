@@ -323,8 +323,12 @@ fn envelope(payload: Payload) -> Envelope {
 }
 fn send(socket: &mut TcpStream, payload: Payload) -> Result<()> {
     let data = envelope(payload).encode_to_vec();
+    let data = match crate::security::monitoring() {
+        Some(cipher) => cipher.seal(&data),
+        None => data,
+    };
     anyhow::ensure!(
-        data.len() <= MAX_MONITOR_FRAME,
+        data.len() <= MAX_MONITOR_FRAME + classroom_crypto::OVERHEAD,
         "monitoring frame too large"
     );
     socket.write_all(&u32::try_from(data.len())?.to_be_bytes())?;
@@ -336,11 +340,15 @@ fn read(socket: &mut TcpStream) -> Result<Payload> {
     socket.read_exact(&mut prefix)?;
     let size = usize::try_from(u32::from_be_bytes(prefix))?;
     anyhow::ensure!(
-        size > 0 && size <= MAX_MONITOR_FRAME,
+        size > 0 && size <= MAX_MONITOR_FRAME + classroom_crypto::OVERHEAD,
         "invalid monitoring frame length"
     );
     let mut bytes = vec![0; size];
     socket.read_exact(&mut bytes)?;
+    let bytes = match crate::security::monitoring() {
+        Some(cipher) => cipher.open(&bytes)?,
+        None => bytes,
+    };
     let frame = Envelope::decode(bytes.as_slice())?;
     anyhow::ensure!(
         frame.protocol_version == PROTOCOL_VERSION,

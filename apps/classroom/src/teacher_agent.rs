@@ -216,7 +216,18 @@ fn state_json(state: &Snapshot, sent: &mut HashMap<String, u64>) -> Value {
             "thumbnail_age_ms":row.thumbnail.as_ref().map(|t|t.received_at.elapsed().as_millis())})
     }).collect();
     sent.retain(|id, _| state.rows.iter().any(|r| &r.instance_id == id));
-    json!({"type":"state","protocol":IPC_VERSION,"teacher_ip":state.ip.to_string(),
+    let security = state.settings.get("security").map_or_else(
+        || json!({"mode":"off","fingerprint":""}),
+        |s| {
+            let mode = s["mode"].as_str().unwrap_or("off");
+            let fingerprint = s["room_key"]
+                .as_str()
+                .and_then(|key| classroom_crypto::RoomKey::from_base64(key).ok())
+                .map_or_else(String::new, |k| k.fingerprint());
+            json!({"mode":mode,"fingerprint":fingerprint})
+        },
+    );
+    json!({"type":"state","protocol":IPC_VERSION,"teacher_ip":state.ip.to_string(),"security":security,
         "control_port":state.port,"phase":state.phase,"scope":state.scope,
         "recipients":state.recipients,"stream_id":state.stream_id,"error":state.error,
         "tray_available":state.tray,"ui_request":state.ui_request,"open_settings":state.open_settings,
@@ -1141,6 +1152,11 @@ pub(super) fn run(
                                         port,
                                         config.network.control_port,
                                         tools_hub.connection_popup(),
+                                        config
+                                            .security
+                                            .encrypted_media()
+                                            .then(|| config.security.room_key.clone())
+                                            .filter(|key| !key.is_empty()),
                                     )
                                 }) {
                                     Some(Ok(share)) => {
@@ -2699,7 +2715,7 @@ mod tests {
             "a setting no longer stored is back to default"
         );
         assert_eq!(next.activity.live_apps, 3);
-        assert_eq!(next.tools.max_file_mb, 300);
+        assert_eq!(next.tools.max_file_mb, 5 * 1024);
         // Empty or missing overlay: everything adjustable is default.
         let plain = tuned_config(&base, None).unwrap();
         assert_eq!(plain.recording, Config::load(None).unwrap().0.recording);

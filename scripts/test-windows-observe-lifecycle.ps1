@@ -54,8 +54,8 @@ try {
   if($student){break};$null=Read-Json
  } while((Get-Date) -lt $end)
  if(!$student){throw 'Student not connected'}
- if($script:state.settings.tools.max_file_mb -ne 300){throw 'Default limit is not 300 MB'}
- 'Default file limit: 300 MB' | Set-Content $report
+ if($script:state.settings.tools.max_file_mb -ne 5120){throw 'Default limit is not 5120 MB'}
+ 'Default file limit: 5120 MB' | Set-Content $report
  $clock=[Diagnostics.Stopwatch]::StartNew()
  $null=Command 'observe_window' @($student.id) @{}
  $null=Command 'observe_window' @($student.id) @{}

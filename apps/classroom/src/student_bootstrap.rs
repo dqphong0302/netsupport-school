@@ -25,6 +25,9 @@ pub struct Bootstrap {
     pub teacher_ip: Ipv4Addr,
     pub control_port: u16,
     pub connection_popup: bool,
+    /// Base64 32-byte room key when the Teacher protects media.
+    #[serde(default)]
+    pub room_key: Option<String>,
 }
 impl Bootstrap {
     pub fn load(directory: &Path) -> Result<Option<Self>> {
@@ -80,6 +83,7 @@ impl Share {
         port: u16,
         control_port: u16,
         popup: bool,
+        room_key: Option<String>,
     ) -> Result<Self> {
         anyhow::ensure!(
             port != 0 && ![control_port, control_port + 1, control_port + 2].contains(&port),
@@ -110,6 +114,7 @@ impl Share {
                 port,
                 control_port,
                 popup,
+                room_key,
                 cancel: cancel_prepare,
             });
             let first = Arc::clone(&refresher);
@@ -237,6 +242,7 @@ struct Refresher {
     port: u16,
     control_port: u16,
     popup: bool,
+    room_key: Option<String>,
     cancel: Arc<AtomicBool>,
 }
 impl Refresher {
@@ -248,6 +254,7 @@ impl Refresher {
                 teacher_ip: ip,
                 control_port: self.control_port,
                 connection_popup: self.popup,
+                room_key: self.room_key.clone(),
             },
             self.port,
             &self.cancel,
@@ -728,6 +735,7 @@ mod tests {
             teacher_ip: Ipv4Addr::new(10, 0, 61, 200),
             control_port: 47800,
             connection_popup: true,
+            room_key: None,
         };
         let out = directory.join("out");
         let package = prepare(&source, &out, &settings, 8080, &AtomicBool::new(false)).unwrap();
@@ -764,6 +772,7 @@ mod tests {
             teacher_ip: Ipv4Addr::LOCALHOST,
             control_port: 47800,
             connection_popup: false,
+            room_key: None,
         };
         let package = prepare(
             &source,
@@ -868,6 +877,7 @@ mod tests {
             teacher_ip: Ipv4Addr::LOCALHOST,
             control_port: 47800,
             connection_popup: false,
+            room_key: None,
         };
         let package = prepare(
             &source,
@@ -937,6 +947,7 @@ mod tests {
             port: 8080,
             control_port: 47800,
             popup: false,
+            room_key: None,
             cancel: Arc::new(AtomicBool::new(false)),
         });
         let first = refresher.build(Ipv4Addr::new(10, 0, 55, 200)).unwrap();

@@ -9,7 +9,7 @@
 //! finally `end` → `ok`. Either side may abort by closing the connection.
 use super::{
     configure, numbered_name, packet, read, safe_name, same_content, send, user_folder, CHUNK,
-    MAX_FILE,
+    MAX_FILE, MAX_FILE_MB,
 };
 use anyhow::{Context, Result};
 use protocol::ToolPacket;
@@ -60,7 +60,7 @@ impl Default for Filter {
 }
 impl Filter {
     fn max_file(&self) -> u64 {
-        self.max_file_mb.clamp(1, 4096) * 1024 * 1024
+        self.max_file_mb.clamp(1, MAX_FILE_MB) * 1024 * 1024
     }
     fn max_total(&self) -> u64 {
         self.max_total_mb.clamp(1, 32 * 1024) * 1024 * 1024
@@ -478,7 +478,7 @@ pub fn send_tree(
             let n = file.read(&mut buffer[..usize::try_from((total - done).min(CHUNK as u64))?])?;
             anyhow::ensure!(n > 0, "{} changed during transfer", item.rel);
             hash.update(&buffer[..n]);
-            s.write_all(&buffer[..n])?;
+            super::send_blob(s, &buffer[..n])?;
             done += n as u64;
             if reported.elapsed() >= Duration::from_millis(250) {
                 p.bytes_done += done;
@@ -708,8 +708,10 @@ fn receive_file(
     let mut done = 0;
     while done < entry.size {
         anyhow::ensure!(!cancel.load(Ordering::Acquire), "Cancelled");
-        let n = s.read(&mut buffer[..usize::try_from((entry.size - done).min(CHUNK as u64))?])?;
-        anyhow::ensure!(n > 0, "Transfer interrupted");
+        let chunk = super::read_blob(s, usize::try_from((entry.size - done).min(CHUNK as u64))?)?;
+        anyhow::ensure!(!chunk.is_empty(), "Transfer interrupted");
+        let n = chunk.len();
+        buffer[..n].copy_from_slice(&chunk);
         hash.update(&buffer[..n]);
         if let Some(file) = &mut output {
             if let Err(e) = file.write_all(&buffer[..n]) {

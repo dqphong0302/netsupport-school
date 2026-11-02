@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, VecDeque},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -119,6 +120,7 @@ pub struct VideoPacketizer {
     ssrc: u32,
     timing: Option<media_core::FrameTiming>,
     codec: VideoCodec,
+    cipher: Option<Arc<classroom_crypto::ChannelKey>>,
 }
 /// Historical name; the packetizer is codec-aware.
 pub type H264Packetizer = VideoPacketizer;
@@ -135,6 +137,23 @@ impl VideoPacketizer {
             ssrc,
             timing: None,
             codec,
+            cipher: None,
+        }
+    }
+
+    /// Encrypt each RTP payload with the room key. The fixed RTP header stays
+    /// clear so sequencing, jitter and repair keep working unchanged.
+    #[must_use]
+    pub fn with_cipher(mut self, cipher: Arc<classroom_crypto::ChannelKey>) -> Self {
+        self.cipher = Some(cipher);
+        self
+    }
+
+    fn payload_budget(&self) -> usize {
+        if self.cipher.is_some() {
+            MAX_RTP_PAYLOAD_BYTES - classroom_crypto::OVERHEAD
+        } else {
+            MAX_RTP_PAYLOAD_BYTES
         }
     }
 
@@ -165,14 +184,15 @@ impl VideoPacketizer {
             // undecodable payload on the wire.
             .filter(|unit| codec.is_elementary(unit))
             .collect::<Vec<_>>();
+        let budget = self.payload_budget();
         let packet_count = units
             .iter()
-            .map(|unit| packet_count(codec, unit.len()))
+            .map(|unit| packet_count(codec, unit.len(), budget))
             .sum::<usize>();
         let mut packet_index = 0_usize;
         let mut packets = Vec::with_capacity(packet_count);
         for unit in units {
-            if unit.len() <= MAX_RTP_PAYLOAD_BYTES {
+            if unit.len() <= budget {
                 packet_index += 1;
                 packets.push(self.make_packet(unit, packet_index == packet_count, timestamp));
                 continue;
@@ -185,7 +205,7 @@ impl VideoPacketizer {
                 VideoCodec::H264 => vec![(unit[0] & 0xe0) | 0x1c],
                 VideoCodec::H265 => vec![(unit[0] & 0x81) | (49 << 1), unit[1]],
             };
-            let fragment_payload_size = MAX_RTP_PAYLOAD_BYTES - prefix.len() - 1;
+            let fragment_payload_size = budget - prefix.len() - 1;
             let fragment_count = (unit.len() - header).div_ceil(fragment_payload_size);
             for (fragment_index, fragment) in
                 unit[header..].chunks(fragment_payload_size).enumerate()
@@ -204,13 +224,17 @@ impl VideoPacketizer {
     }
 
     fn make_packet(&mut self, payload: &[u8], marker: bool, timestamp: u32) -> Vec<u8> {
+        let payload = match &self.cipher {
+            Some(cipher) => cipher.seal(payload),
+            None => payload.to_vec(),
+        };
         let packet = RtpPacket {
             marker,
             payload_type: self.codec.rtp_payload_type(),
             sequence_number: self.next_sequence_number,
             timestamp,
             ssrc: self.ssrc,
-            payload: payload.to_vec(),
+            payload,
             timing: self.timing,
         };
         self.next_sequence_number = self.next_sequence_number.wrapping_add(1);
@@ -218,13 +242,13 @@ impl VideoPacketizer {
     }
 }
 
-fn packet_count(codec: VideoCodec, unit_len: usize) -> usize {
+fn packet_count(codec: VideoCodec, unit_len: usize, budget: usize) -> usize {
     let header = codec.nal_header_len();
-    if unit_len <= MAX_RTP_PAYLOAD_BYTES {
+    if unit_len <= budget {
         1
     } else {
         // Fragment prefix = payload header (NAL header length) + FU header.
-        (unit_len - header).div_ceil(MAX_RTP_PAYLOAD_BYTES - header - 1)
+        (unit_len - header).div_ceil(budget - header - 1)
     }
 }
 
@@ -686,6 +710,56 @@ fn annex_b_units(bytes: &[u8]) -> Vec<&[u8]> {
             (*start < end).then_some(&bytes[*start..end])
         })
         .collect()
+}
+
+#[cfg(test)]
+mod encrypted_payload_tests {
+    use super::*;
+    use classroom_crypto::{Channel, RoomKey};
+
+    #[test]
+    fn payloads_are_sealed_and_open_again() {
+        let cipher = Arc::new(
+            RoomKey::from_bytes(&[5_u8; 32])
+                .unwrap()
+                .channel(Channel::Media)
+                .unwrap(),
+        );
+        let mut secure =
+            VideoPacketizer::with_codec(7, VideoCodec::H264).with_cipher(Arc::clone(&cipher));
+        let mut unit = vec![0_u8, 0, 0, 1, 0x65];
+        unit.extend(std::iter::repeat_n(0x5a_u8, 4_000));
+        let packets = secure.packetize(EncodedAccessUnitRef {
+            bytes: &unit,
+            timestamp: Duration::from_millis(1),
+            is_keyframe: true,
+        });
+        assert!(packets.len() >= 4, "fragmented with the smaller budget");
+        let mut reassembled = 0_usize;
+        for (index, wire) in packets.iter().enumerate() {
+            assert!(wire.len() <= 1_500, "datagram stays inside Ethernet MTU");
+            let mut parsed = RtpPacket::parse(wire).unwrap();
+            let sealed_len = parsed.payload.len();
+            let last = index + 1 == packets.len();
+            assert!(sealed_len <= 1_188, "payload plus nonce plus tag");
+            if !last {
+                assert_eq!(sealed_len, 1_188, "full fragments use the whole budget");
+            }
+            parsed.payload = cipher.open(&parsed.payload).unwrap();
+            assert_eq!(
+                parsed.payload.len(),
+                sealed_len - classroom_crypto::OVERHEAD
+            );
+            assert_eq!(parsed.payload[0], 0x7c, "H.264 FU-A indicator");
+            if index == 0 {
+                assert_eq!(parsed.payload[1] & 0x80, 0x80, "start fragment");
+            }
+            reassembled += parsed.payload.len() - 2;
+        }
+        // FU-A carries the NAL header inside the indicator/FU bytes, so only the
+        // fragment body is counted here.
+        assert_eq!(reassembled, unit.len() - 5, "whole NAL body recovered");
+    }
 }
 
 #[cfg(test)]

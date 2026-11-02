@@ -53,6 +53,9 @@ impl PointerBroadcaster {
         let worker = thread::spawn(move || {
             let started = Instant::now();
             let mut packetizer = PointerPacketizer::new(ssrc);
+            if let Some(cipher) = crate::security::pointer() {
+                packetizer = packetizer.with_cipher(std::sync::Arc::clone(cipher));
+            }
             let mut last_state: Option<PointerState> = None;
             let mut last_state_sent = started;
             let mut last_image: Option<Arc<PointerImage>> = None;

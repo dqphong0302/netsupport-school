@@ -37,6 +37,7 @@ codec-macos-vt = { path = "../../crates/codec-macos-vt" }
 codec-windows-mf = { path = "../../crates/codec-windows-mf" }
 capture-macos-sck = { path = "../../crates/capture-macos-sck" }
 capture-windows-dxgi = { path = "../../crates/capture-windows-dxgi" }
+classroom-crypto = { path = "../../crates/classroom-crypto" }
 control-transport = { path = "../../crates/control-transport" }
 media-core = { path = "../../crates/media-core" }
 media-transport = { path = "../../crates/media-transport" }

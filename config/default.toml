@@ -96,8 +96,8 @@ auto_collect = false
 student_fps_badge = true
 
 [tools]
-# Per ordinary file/completed ZIP, in MiB. Student updates use a separate limit.
-max_file_mb = 300
+# Per ordinary file/completed ZIP, in MiB (1..5120). Student updates use a separate limit.
+max_file_mb = 5120
 connection_popup = false
 # A screen recording stops by itself after this many minutes (5..480).
 recording_max_minutes = 60
@@ -138,3 +138,11 @@ evidence_gap_seconds = 180
 [transfer]
 # Speed of each file sent to a Student (KiB/s).
 rate_kib_s = 1000
+
+[security]
+# off | media | required. `required` encrypts every channel and refuses
+# Students without the room key; update all Students before enabling it.
+mode = "off"
+# Base64 of one 32-byte room key shared by the Teacher and its Students.
+# Empty means "not configured yet".
+room_key = ""

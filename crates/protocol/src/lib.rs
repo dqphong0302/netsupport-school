@@ -1,6 +1,6 @@
 use prost::Message;
 
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 pub const MAX_CONTROL_FRAME_BYTES: usize = 64 * 1024;
 
 /// Independent classroom tools connection (control port + 2). Bulk file bytes
@@ -138,6 +138,9 @@ pub struct HelloStudent {
     /// Receiver can join the class multicast group (docs/39 B1).
     #[prost(bool, tag = "7")]
     pub multicast: bool,
+    /// Receiver holds the room key, so a secure Teacher may accept it.
+    #[prost(bool, tag = "8")]
+    pub secure: bool,
 }
 
 #[derive(Clone, PartialEq, Message)]

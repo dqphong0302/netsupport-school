@@ -39,7 +39,10 @@ fn push_chat(chat: &mut VecDeque<Value>, line: Value) {
 }
 const MAX_PACKET: usize = 65536;
 const CHUNK: usize = 64 * 1024;
-pub const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
+/// Per-file ceiling for every transfer path (single file, ZIP, collection).
+/// Raised from 4 GiB to 5 GiB so a 2 GB lecture video plus headroom fits.
+pub const MAX_FILE_MB: u64 = 5 * 1024;
+pub const MAX_FILE: u64 = MAX_FILE_MB * 1024 * 1024;
 mod activity_jobs;
 mod app_jobs;
 mod evidence;
@@ -60,21 +63,72 @@ fn packet(action: &str) -> ToolPacket {
 }
 fn send(s: &mut TcpStream, value: &ToolPacket) -> Result<()> {
     let data = value.encode_to_vec();
-    anyhow::ensure!(data.len() <= MAX_PACKET, "Tools packet exceeds limit");
-    s.write_all(&u32::try_from(data.len())?.to_be_bytes())?;
-    s.write_all(&data)?;
+    let body = match crate::security::tools() {
+        Some(cipher) => cipher.seal(&data),
+        None => data,
+    };
+    anyhow::ensure!(
+        body.len() <= MAX_PACKET + classroom_crypto::OVERHEAD,
+        "Tools packet exceeds limit"
+    );
+    s.write_all(&u32::try_from(body.len())?.to_be_bytes())?;
+    s.write_all(&body)?;
     Ok(())
 }
 fn read(s: &mut TcpStream) -> Result<ToolPacket> {
     let mut p = [0; 4];
     s.read_exact(&mut p)?;
     let n = u32::from_be_bytes(p) as usize;
-    anyhow::ensure!((1..=MAX_PACKET).contains(&n), "Invalid tools packet length");
+    anyhow::ensure!(
+        (1..=MAX_PACKET + classroom_crypto::OVERHEAD).contains(&n),
+        "Invalid tools packet length"
+    );
     let mut data = vec![0; n];
     s.read_exact(&mut data)?;
+    let data = match crate::security::tools() {
+        Some(cipher) => cipher.open(&data)?,
+        None => data,
+    };
     let p = ToolPacket::decode(&*data)?;
     anyhow::ensure!(p.version == VERSION, "Tools version mismatch");
     Ok(p)
+}
+
+/// One file-data block. Encrypted blocks carry their own length and tag so a
+/// receiver never has to guess record boundaries; plaintext mode stays byte
+/// identical to the original stream.
+fn send_blob(s: &mut TcpStream, bytes: &[u8]) -> Result<()> {
+    match crate::security::tools() {
+        Some(cipher) => {
+            let sealed = cipher.seal(bytes);
+            s.write_all(&u32::try_from(sealed.len())?.to_be_bytes())?;
+            s.write_all(&sealed)?;
+        }
+        None => s.write_all(bytes)?,
+    }
+    Ok(())
+}
+fn read_blob(s: &mut TcpStream, max: usize) -> Result<Vec<u8>> {
+    match crate::security::tools() {
+        Some(cipher) => {
+            let mut prefix = [0; 4];
+            s.read_exact(&mut prefix)?;
+            let n = usize::try_from(u32::from_be_bytes(prefix))?;
+            anyhow::ensure!(
+                n >= classroom_crypto::OVERHEAD && n <= max + classroom_crypto::OVERHEAD + 64,
+                "Invalid file block length"
+            );
+            let mut sealed = vec![0; n];
+            s.read_exact(&mut sealed)?;
+            Ok(cipher.open(&sealed)?)
+        }
+        None => {
+            let mut buffer = vec![0; max];
+            let n = s.read(&mut buffer)?;
+            buffer.truncate(n);
+            Ok(buffer)
+        }
+    }
 }
 fn configure(s: &TcpStream) -> Result<()> {
     s.set_nonblocking(false)?;
@@ -819,7 +873,7 @@ impl Hub {
             );
             let source = Arc::new(Source(path));
             p.size = fs::metadata(&source.0)?.len();
-            anyhow::ensure!(p.size <= MAX_FILE, "File exceeds 4 GiB limit");
+            anyhow::ensure!(p.size <= MAX_FILE, "File exceeds 5 GiB limit");
             anyhow::ensure!(
                 action != "file" || p.size <= max_file,
                 "File exceeds Teacher transfer limit ({} MB)",

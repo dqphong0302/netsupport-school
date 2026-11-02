@@ -4,7 +4,7 @@
 use super::{
     configure,
     file_tree::{self, Filter, Progress, Sink},
-    nonce, packet, read, safe_name, send, terminal, Hub, Slot,
+    nonce, packet, read, safe_name, send, terminal, Hub, Slot, MAX_FILE_MB,
 };
 use anyhow::{Context, Result};
 use protocol::ToolPacket;
@@ -287,7 +287,7 @@ impl Hub {
             exts: Vec::new(),
             recursive: true,
             hidden: true,
-            max_file_mb: 4096,
+            max_file_mb: MAX_FILE_MB,
             max_total_mb: 32 * 1024,
         };
         let (kind, request, local, folder) = if push {
@@ -608,7 +608,7 @@ fn download(s: &mut TcpStream, hello: &ToolPacket, hub: &Hub) -> Result<()> {
         exts: Vec::new(),
         recursive: true,
         hidden: true,
-        max_file_mb: 4096,
+        max_file_mb: MAX_FILE_MB,
         max_total_mb: 32 * 1024,
     };
     let outcome = match file_tree::plan(&local, &everything, true, &cancel) {

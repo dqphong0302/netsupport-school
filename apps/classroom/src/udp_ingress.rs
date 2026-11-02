@@ -5,10 +5,32 @@ use std::{
     net::UdpSocket,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
+
+/// Decrypt a video payload when the room key is set. The pointer channel keeps
+/// its own encoding and is left untouched.
+fn open_payload(
+    cipher: Option<&Arc<classroom_crypto::ChannelKey>>,
+    mut packet: RtpPacket,
+) -> Result<RtpPacket, media_transport::TransportError> {
+    if packet.payload_type == media_transport::pointer::POINTER_PAYLOAD_TYPE {
+        if let Some(pointer) = crate::security::pointer() {
+            packet.payload = pointer.open(&packet.payload).map_err(|_| {
+                media_transport::TransportError::MalformedH264("pointer authentication failed")
+            })?;
+        }
+        return Ok(packet);
+    }
+    if let Some(cipher) = cipher {
+        packet.payload = cipher.open(&packet.payload).map_err(|_| {
+            media_transport::TransportError::MalformedH264("payload authentication failed")
+        })?;
+    }
+    Ok(packet)
+}
 
 pub struct ReceivedPacket {
     pub packet: RtpPacket,
@@ -28,6 +50,8 @@ pub struct IngressState {
     pub diagnostics: StageMetrics,
     /// O1 pointer channel: latest state/image, never queued with video.
     pub pointer: media_transport::pointer::PointerReceiver,
+    /// Room-key AES-GCM for video payloads; `None` while security is off.
+    pub cipher: Option<Arc<classroom_crypto::ChannelKey>>,
     /// Test only (`CLASSROOM_TEST_DROP_PERCENT`): video packets discarded on
     /// arrival to emulate network loss without OS firewall changes.
     pub test_dropped: u64,
@@ -193,7 +217,9 @@ pub fn receive(
                 }
                 state.packets += 1;
                 state.bytes += bytes as u64;
-                match RtpPacket::parse(&buffer[..bytes]) {
+                match RtpPacket::parse(&buffer[..bytes])
+                    .and_then(|packet| open_payload(state.cipher.as_ref(), packet))
+                {
                     Ok(packet)
                         if packet.payload_type
                             == media_transport::pointer::POINTER_PAYLOAD_TYPE =>

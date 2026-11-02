@@ -256,12 +256,12 @@ hiện có, hiển thị progress và nhận trên Desktop của Student. Không
 Student cho tính năng này. Wheel/trackpad trong Control vẫn gửi đến ứng dụng
 Student; muốn cuộn phần frame bị khuất trong Stretch, kéo scrollbar cục bộ.
 
-Teacher Settings → **File transfer** → **Maximum file size (MB)**: mặc định 300,
-phạm vi 1–4096, áp dụng cho mỗi file/ZIP thành phẩm, gồm retry. Cấu hình TOML:
+Teacher Settings → **File transfer** → **Maximum file size (MB)**: mặc định 5120
+(5 GiB), phạm vi 1–5120, áp dụng cho mỗi file/ZIP thành phẩm, gồm retry. Cấu hình TOML:
 
 ```toml
 [tools]
-max_file_mb = 300
+max_file_mb = 5120
 ```
 
 Đơn vị cấu hình là MiB (1024² byte). ZIP kiểm tra dung lượng sau khi hoàn tất;
