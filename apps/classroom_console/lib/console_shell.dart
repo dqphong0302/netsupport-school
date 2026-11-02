@@ -123,6 +123,60 @@ extension _ConsoleShell on _ConsoleState {
     agent.savePreferences({'grid_auto': gridAuto, 'grid_size': gridSize});
   }
 
+  void toggleQuickView() {
+    rebuild(() => quickView = !quickView);
+    agent.savePreferences({'quick_view': quickView});
+  }
+
+  /// v11 Quick View bar: one button per online Student of the open group.
+  /// Clicking opens that Student's View window; the presenting source is
+  /// highlighted. It is a strip, so a 40-PC roster only scrolls sideways.
+  Widget shellQuickView(_ShellState s) {
+    final rows = [
+      for (final r in s.rows)
+        if (r['online'] == true) r,
+    ];
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Container(
+      height: 34,
+      color: const Color(0xffdfe6ef),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: rows.length,
+        separatorBuilder: (_, i) => const SizedBox(width: 6),
+        itemBuilder: (context, i) {
+          final row = rows[i];
+          final id = '${row['id']}';
+          final active = s.sourceId == id;
+          return Tooltip(
+            message: 'Mở cửa sổ View cho ${row['name']}',
+            child: InkWell(
+              key: ValueKey('quick-view-$id'),
+              onTap: () => inspect(row),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: active ? const Color(0xff3874c8) : Colors.white,
+                  border: Border.all(color: const Color(0xffa6b0bf)),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: Text(
+                  '${row['name']}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: active ? Colors.white : const Color(0xff1f2a37),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> quit() async {
     await agent.command('quit');
     await windowManager.setPreventClose(false);
@@ -775,6 +829,11 @@ extension _ConsoleShell on _ConsoleState {
           checked: gridAuto,
           onPressed: toggleGridAuto,
         ),
+        ToolEntry(
+          'Thanh xem nhanh',
+          checked: quickView,
+          onPressed: toggleQuickView,
+        ),
       ]),
       ShellMenu('Trợ giúp', [
         ToolEntry(
@@ -964,6 +1023,19 @@ extension _ConsoleShell on _ConsoleState {
     ),
   );
 
+  /// Status-bar reminder that the room key is in use, with its short
+  /// fingerprint so a Teacher and a Student can be compared by eye.
+  String get securityLabel {
+    final security = agent.state['security'];
+    if (security is! Map) return '';
+    final mode = '${security['mode'] ?? 'off'}';
+    if (mode == 'off') return '';
+    final fingerprint = '${security['fingerprint'] ?? ''}';
+    return fingerprint.isEmpty
+        ? 'Mã hoá: $mode'
+        : 'Mã hoá: $mode · $fingerprint';
+  }
+
   Widget shellStatus(_ShellState s, String? sourceName) {
     final status = !agent.connected
         ? 'Mất kết nối với dịch vụ nền'
@@ -991,6 +1063,7 @@ extension _ConsoleShell on _ConsoleState {
               ? '${currentGroup?.name ?? 'Tất cả'} : ${s.rows.length}'
               : 'Đã chọn : ${selected.length}',
         ),
+        if (securityLabel.isNotEmpty) Text(securityLabel),
       ],
       trailing: [
         if (mode == ShellMode.monitor && view == 'grid')

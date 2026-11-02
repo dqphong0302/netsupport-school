@@ -413,6 +413,7 @@ class _ConsoleState extends State<Console> with WindowListener {
   bool preparingFile = false;
   bool gridAuto = true;
   bool showOffline = true;
+  bool quickView = false;
   StudentSort sortMode = StudentSort.none;
   double gridSize = 300;
   final selected = <String>{};
@@ -579,6 +580,10 @@ class _ConsoleState extends State<Console> with WindowListener {
   Future<void> collectMenu(Map<String, dynamic> row, Offset at) async {
     if (row['online'] != true) return;
     final studentId = '${row['id']}';
+    final studentName =
+        registeredNames(agent)[studentId] ?? '${row['name']}';
+    final locked = lockedIds.contains(studentId);
+    final canTool = agent.connected && !agent.commandBusy;
     final badgeEnabled = badgeState(agent, studentId)['enabled'] == true;
     final recordingSession = activeRecordingForStudent(
       (agent.state['tools'] as Map?) ?? const {},
@@ -667,6 +672,108 @@ class _ConsoleState extends State<Console> with WindowListener {
             title: Text(Vi.presentStudent),
           ),
         ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'lock',
+          enabled: canTool,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.lock_outline),
+            title: Text('Khóa màn hình'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'blank',
+          enabled: canTool,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.desktop_access_disabled),
+            title: Text('Tắt màn hình (Blank)'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'unlock',
+          enabled: canTool && locked,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.lock_open),
+            title: Text('Mở khóa màn hình'),
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'message',
+          enabled: canTool,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.message_outlined),
+            title: Text('Gửi tin nhắn…'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'chat',
+          enabled: canTool,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.chat_bubble_outline),
+            title: Text('Chat…'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'launch',
+          enabled: canTool,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.rocket_launch_outlined),
+            title: Text('Mở ứng dụng…'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'website',
+          enabled: canTool,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.public),
+            title: Text('Mở website…'),
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'reboot',
+          enabled: canTool,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.restart_alt),
+            title: Text('Khởi động lại…'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'shutdown',
+          enabled: canTool,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.power_settings_new),
+            title: Text('Tắt máy…'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'logout',
+          enabled: canTool,
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.logout),
+            title: Text('Đăng xuất…'),
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'properties',
+          child: const ListTile(
+            dense: true,
+            leading: TIcon(Icons.info_outline),
+            title: Text('Thông tin máy…'),
+          ),
+        ),
       ],
     );
     if (!mounted) return;
@@ -729,8 +836,100 @@ class _ConsoleState extends State<Console> with WindowListener {
       // The context target is independent of checkbox selection. The backend
       // revalidates online/current/busy state before stopping any old source.
       await presentStudent([row['id'] as String]);
+    } else if (choice == 'lock' ||
+        choice == 'blank' ||
+        choice == 'unlock' ||
+        choice == 'reboot' ||
+        choice == 'shutdown' ||
+        choice == 'logout') {
+      await runPower(
+        context,
+        agent,
+        op: choice!,
+        ids: [studentId],
+        audience: studentName,
+        classWide: false,
+      );
+    } else if (choice == 'message') {
+      await messageStudent(studentId, studentName);
+    } else if (choice == 'chat') {
+      await showChat(
+        context,
+        agent,
+        recipients: () => [studentId],
+        audience: studentName,
+      );
+    } else if (choice == 'launch') {
+      await showLaunchDialog(
+        context,
+        agent,
+        studentIds: [studentId],
+        audience: studentName,
+      );
+    } else if (choice == 'website') {
+      await showWebsiteDialog(
+        context,
+        agent,
+        studentIds: [studentId],
+        audience: studentName,
+      );
+    } else if (choice == 'properties') {
+      await showStudentProperties(row, studentName);
     }
   }
+
+  Future<void> messageStudent(String id, String name) async {
+    final controller = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Gửi tin nhắn tới $name'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 4,
+          decoration: const InputDecoration(hintText: 'Nội dung tin nhắn'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('Gửi'),
+          ),
+        ],
+      ),
+    );
+    if (text == null || text.isEmpty) return;
+    await agent.command('tool_message', [id], {
+      'text': text,
+      'allow_reply': true,
+    });
+  }
+
+  Future<void> showStudentProperties(Map<String, dynamic> row, String name) =>
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(name),
+          content: SelectableText(
+            [
+              'ID: ${row['id']}',
+              'IP: ${row['ip']}',
+              'Kết nối: ${row['online'] == true ? 'online' : 'offline'}',
+              'Giám sát: ${row['monitoring'] ?? '—'}',
+            ].join('\n'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Đóng'),
+            ),
+          ],
+        ),
+      );
 
   final screenshotBusy = <String>{};
 
@@ -1090,6 +1289,7 @@ class _ConsoleState extends State<Console> with WindowListener {
           (agent.preferences['grid'] == false ? 'list' : 'grid');
       gridAuto = agent.preferences['grid_auto'] as bool? ?? true;
       showOffline = agent.preferences['show_offline'] as bool? ?? true;
+      quickView = agent.preferences['quick_view'] as bool? ?? false;
       sortMode = StudentSort.fromId(agent.preferences['sort']);
       mode = ShellMode.fromId(agent.preferences['shell_mode']);
       iconStyle = IconStyle.fromId(agent.preferences['icon_style']);
@@ -1185,7 +1385,18 @@ class _ConsoleState extends State<Console> with WindowListener {
         sourceName = row['name'] as String? ?? 'Student';
       }
     }
-    return Scaffold(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f11): toggleThumbnailWall,
+        const SingleActivator(LogicalKeyboardKey.enter): openSelectedStudent,
+        const SingleActivator(LogicalKeyboardKey.keyA, control: true):
+            selectAllOnline,
+        const SingleActivator(LogicalKeyboardKey.keyA, meta: true):
+            selectAllOnline,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
       body: Stack(
         children: [
           Column(
@@ -1193,6 +1404,7 @@ class _ConsoleState extends State<Console> with WindowListener {
               ShellMenuBar(menus: shellMenus(shell)),
               ShellToolbar(items: shellTools(shell)),
               shellGroupBar(),
+              if (quickView) shellQuickView(shell),
               if (shownError != null)
                 MaterialBanner(
                   content: Text(shownError),
@@ -1229,7 +1441,93 @@ class _ConsoleState extends State<Console> with WindowListener {
           ),
         ],
       ),
+        ),
+      ),
     );
+  }
+
+  /// v11 F11: a full-screen wall of live thumbnails. Click one to open its
+  /// View window; Esc or the barrier closes the wall.
+  Future<void> toggleThumbnailWall() async {
+    final rows = [
+      for (final r in agent.students)
+        if (r['online'] == true) r,
+    ];
+    if (rows.isEmpty) return;
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierColor: Colors.black,
+      barrierLabel: 'Đóng',
+      transitionDuration: Duration.zero,
+      pageBuilder: (context, _, _) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.of(context).pop(),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            backgroundColor: Colors.black,
+            body: GridView.builder(
+              padding: const EdgeInsets.all(12),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 16 / 10,
+              ),
+              itemCount: rows.length,
+              itemBuilder: (context, i) {
+                final row = rows[i];
+                return GestureDetector(
+                  key: ValueKey('wall-${row['id']}'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    inspect(row);
+                  },
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: ThumbnailOnScreen(
+                          agent: agent,
+                          id: '${row['id']}',
+                          child: const ColoredBox(color: Color(0xff111820)),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${row['name']}',
+                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void openSelectedStudent() {
+    final online = agent.students
+        .where((r) => r['online'] == true && selected.contains('${r['id']}'))
+        .toList();
+    if (online.length == 1) inspect(online.single);
+  }
+
+  void selectAllOnline() {
+    rebuild(() {
+      selected
+        ..clear()
+        ..addAll([
+          for (final r in agent.students)
+            if (r['online'] == true && inGroup(r)) '${r['id']}',
+        ]);
+      anchorId = selected.isEmpty ? null : selected.first;
+    });
   }
 
   SliverGridDelegateWithFixedCrossAxisCount gridLayout(

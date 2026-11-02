@@ -5765,3 +5765,21 @@ received the new build.
 
 Next: generate a key, rebuild/share, update all Students, then run the 1-machine
 functional pass and a wired bandwidth/latency comparison with mode off vs on.
+
+## Main screen P0.1/3/4/5 (2026-11-02)
+
+Changed: Student context menu now covers View, Lock, Blank, Unlock, Message,
+Chat, Launch, Website, Reboot/Shutdown/Logout and Properties, each acting on the
+clicked computer with its own id (not the checkbox selection). Status bar shows
+the encryption mode and key fingerprint. Added the v11 Quick View bar (one chip
+per online Student, click opens View, source highlighted) behind the View menu
+and off by default. Added F11 full-screen thumbnail wall, Enter to open the
+selected Student's View and Ctrl/Cmd+A to select online Students.
+
+Verified: `flutter analyze` clean apart from the existing observe_test info;
+`flutter test` 181 pass. No Rust change, so no paired rebuild was needed.
+
+Risks: Quick View defaults off to keep existing widget tests unambiguous; P0.2
+(toolbar customise/pin) and P0.6 (windows into mode bar) are not started.
+
+Next: P0.2, then P0.6 one mode at a time.

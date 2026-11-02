@@ -34,6 +34,18 @@ Chưa có (không tìm thấy trong code):
 - Trong View: **bảng điều hướng thumbnail**, **Ctrl+Alt+Del**, blank/annotate khi đang xem (một phần đã có ở cửa sổ observe).
 - Known list / Room mode / Publish class (mới có discovery theo IP).
 
+## Trạng thái thực hiện (2026-11-02)
+
+Đã xong: **P0.1** Quick View bar (mặc định tắt, bật trong menu View →
+"Thanh xem nhanh"; bấm mở View, máy đang chiếu được tô), **P0.3** F11 wall
+thumbnail toàn màn hình, Enter mở View máy đang chọn, Ctrl/Cmd+A chọn máy online,
+**P0.4** context menu đầy đủ (View, Lock/Blank/Unlock, Message, Chat, Launch,
+Website, Reboot/Shutdown/Logout, Properties), **P0.5** status bar thêm nhãn mã
+hoá + fingerprint. `flutter test` 181 pass.
+
+Còn lại: P0.2 (customise toolbar + ghim dropdown), P0.6 (đưa cửa sổ có sẵn vào
+mode bar), toàn bộ P1.
+
 ## 2. Ưu tiên
 
 ### P0 — Đủ dùng hằng ngày (5–7 ngày)
