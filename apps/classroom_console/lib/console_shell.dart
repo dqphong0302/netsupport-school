@@ -590,7 +590,7 @@ extension _ConsoleShell on _ConsoleState {
             onPressed: agent.connected && !agent.commandBusy
                 ? () {
                     agent.pendingObserveFocus = 'hardware';
-                    agent.command('hardware_window');
+                    setMode(ShellMode.device);
                   }
                 : null,
           ),
@@ -1064,6 +1064,28 @@ extension _ConsoleShell on _ConsoleState {
           ],
         ),
       );
+    } else if (mode == ShellMode.web) {
+      final ids = toolRecipients;
+      content = ids.isEmpty
+          ? const Center(child: Text('Không có học viên online'))
+          : InternetWindow(
+              agent: agent,
+              studentIds: ids,
+              audience: audienceText,
+              classWide: !selectionMode,
+            );
+    } else if (mode == ShellMode.application) {
+      final ids = toolRecipients;
+      content = ids.isEmpty
+          ? const Center(child: Text('Không có học viên online'))
+          : AppsWindow(
+              agent: agent,
+              studentIds: ids,
+              audience: audienceText,
+              classWide: !selectionMode,
+            );
+    } else if (mode == ShellMode.device) {
+      content = HardwareControlWindow(agent: agent);
     } else if (mode == ShellMode.normal) {
       final icons = StudentIconView(
         rows: s.rows,

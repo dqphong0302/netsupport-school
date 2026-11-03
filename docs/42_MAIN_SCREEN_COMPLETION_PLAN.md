@@ -45,7 +45,11 @@ hoá + fingerprint; **P0.2** tùy chỉnh thanh công cụ (ẩn/hiện, sắp x
 preferences; menu Xem → "Tùy chỉnh thanh công cụ…") và ghim dropdown thành panel
 nổi kéo được (nhấn giữ nút toolbar). `flutter test` 181 pass.
 
-Còn lại: P0.6 (đưa cửa sổ có sẵn vào mode bar), toàn bộ P1.
+**P0.6** đã đưa **Web**, **Application** và **Device** vào mode bar; các nút
+toolbar tương ứng chuyển mode thay vì mở cửa sổ rời. Typing/Audio không làm vì
+chưa có backend (Typing ở Phase 7, Audio ngoài phạm vi Phase 1).
+
+Còn lại: toàn bộ P1.
 
 ## 2. Ưu tiên
 

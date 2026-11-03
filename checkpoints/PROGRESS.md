@@ -5800,3 +5800,22 @@ Risks: pinned panels live in an app overlay, not a separate OS window; they are
 not restored after a restart.
 
 Next: P0.6, one mode at a time.
+
+## Main screen P0.6: Web, Application and Device modes (2026-11-02)
+
+Changed: `ShellMode` gains web/application/device. Selecting them renders the
+existing Internet, Apps and Hardware windows inside the main body, and the
+toolbar entries now switch mode instead of asking the agent for a second window
+(`internet_window`/`app_window`/`hardware_window` are no longer used from the
+console). Empty-recipient states show a short message instead of opening a pane
+with no targets. Typing and Audio stay out: no backend yet / Phase 1 excludes
+audio.
+
+Verified: `flutter test` 181 pass; `flutter analyze` clean apart from the
+existing observe_test info. No Rust change.
+
+Risks: the mode panes are the existing `WindowShell` scaffolds nested in the main
+window, so they draw their own header; a later pass can strip that header when
+embedded.
+
+Next: P1 items in docs/42.

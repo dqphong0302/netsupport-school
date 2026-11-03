@@ -469,24 +469,10 @@ class _ConsoleState extends State<Console> with WindowListener {
   );
 
   Future<void> internetAccess() async {
-    final ids = toolRecipients;
-    if (ids.isEmpty) return;
-    // Yesterday's remembered rule selections are cleared before a window opens.
+    if (toolRecipients.isEmpty) return;
+    // v11 opens Web Access as a mode of the main window, not a second window.
+    setMode(ShellMode.web);
     await agent.expireDailyRules();
-    final audience = selectionMode && selected.isNotEmpty
-        ? '${ids.length} máy đã chọn'
-        : 'cả lớp (${ids.length} máy online)';
-    // Lets an already-open window come forward instead of silently doing
-    // nothing when clicked again (mirrors Observe/Files/Activity).
-    agent.pendingObserveFocus = 'internet';
-    await agent.request(
-      'internet_window',
-      selected: ids,
-      input: {
-        'audience': audience,
-        'scope': selectionMode && selected.isNotEmpty ? 'selected' : 'all',
-      },
-    );
   }
 
   Future<void> vscodeAccess() async {
@@ -509,22 +495,9 @@ class _ConsoleState extends State<Console> with WindowListener {
   }
 
   Future<void> appControl() async {
-    final ids = toolRecipients;
-    if (ids.isEmpty) return;
-    // Yesterday's remembered rule selections are cleared before a window opens.
+    if (toolRecipients.isEmpty) return;
+    setMode(ShellMode.application);
     await agent.expireDailyRules();
-    final audience = selectionMode && selected.isNotEmpty
-        ? '${ids.length} máy đã chọn'
-        : 'cả lớp (${ids.length} máy online)';
-    agent.pendingObserveFocus = 'apps';
-    await agent.request(
-      'app_window',
-      selected: ids,
-      input: {
-        'audience': audience,
-        'scope': selectionMode && selected.isNotEmpty ? 'selected' : 'all',
-      },
-    );
   }
 
   Future<void> powerAction(String op) {

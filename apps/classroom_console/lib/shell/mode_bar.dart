@@ -6,7 +6,10 @@ import 'assets.dart';
 /// the modes that are implemented are shown.
 enum ShellMode {
   normal('mode_normal', 'Bình thường'),
-  monitor('mode_monitor', 'Giám sát màn hình');
+  monitor('mode_monitor', 'Giám sát màn hình'),
+  web('mode_web', 'Truy cập Internet'),
+  application('mode_application', 'Kiểm soát ứng dụng'),
+  device('mode_device', 'Thiết bị');
 
   const ShellMode(this.icon, this.label);
   final String icon;
