@@ -265,6 +265,150 @@ extension _ConsoleShell on _ConsoleState {
     ),
   ];
 
+  /// Pins a dropdown into a floating, draggable panel over the main window.
+  void pinToolbar(ToolButton button) {
+    final entries = button.entries;
+    if (entries == null || !mounted) return;
+    late OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => PinnedToolbarPanel(
+        title: button.label.replaceAll('\n', ' '),
+        entries: entries,
+        onClose: () {
+          entry.remove();
+          pinnedToolbars.remove(entry);
+        },
+      ),
+    );
+    pinnedToolbars.add(entry);
+    Overlay.of(context).insert(entry);
+  }
+
+  /// Applies the saved toolbar layout: hidden buttons are dropped and, once a
+  /// custom order exists, buttons follow it without the default separators.
+  List<ToolButton?> toolbarLayout(List<ToolButton?> items) {
+    final buttons = items.whereType<ToolButton>().toList();
+    final kept = [
+      for (final b in buttons)
+        if (!toolbarHidden.contains(b.id)) b,
+    ];
+    if (toolbarOrder.isEmpty) {
+      final keptIds = {for (final b in kept) b.id};
+      return [
+        for (final item in items)
+          if (item == null) null else if (keptIds.contains(item.id)) item,
+      ];
+    }
+    int rank(ToolButton b) {
+      final at = toolbarOrder.indexOf(b.id);
+      return at < 0 ? toolbarOrder.length + kept.indexOf(b) : at;
+    }
+
+    kept.sort((a, b) => rank(a).compareTo(rank(b)));
+    return kept;
+  }
+
+  /// v11 "Customise toolbar": show/hide and reorder the main buttons.
+  Future<void> showToolbarCustomise() async {
+    final s = shellState(
+      agent.students,
+      agent.students.where((r) => r['online'] == true).length,
+    );
+    final all = shellTools(s).whereType<ToolButton>().toList();
+    final order = <String>[
+      ...toolbarOrder.where((id) => all.any((b) => b.id == id)),
+      for (final b in all)
+        if (!toolbarOrder.contains(b.id)) b.id,
+    ];
+    final hidden = {...toolbarHidden};
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Tùy chỉnh thanh công cụ'),
+          content: SizedBox(
+            width: 420,
+            height: 460,
+            child: ListView.builder(
+              itemCount: order.length,
+              itemBuilder: (context, i) {
+                final id = order[i];
+                final button = all.firstWhere((b) => b.id == id);
+                return ListTile(
+                  key: ValueKey('customise-$id'),
+                  dense: true,
+                  leading: Checkbox(
+                    value: !hidden.contains(id),
+                    onChanged: (v) => setDialogState(() {
+                      if (v == true) {
+                        hidden.remove(id);
+                      } else {
+                        hidden.add(id);
+                      }
+                    }),
+                  ),
+                  title: Text(button.label.replaceAll('\n', ' ')),
+                  subtitle: Text(button.tooltip),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.arrow_upward, size: 18),
+                        onPressed: i == 0
+                            ? null
+                            : () => setDialogState(() {
+                                final moved = order.removeAt(i);
+                                order.insert(i - 1, moved);
+                              }),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.arrow_downward, size: 18),
+                        onPressed: i == order.length - 1
+                            ? null
+                            : () => setDialogState(() {
+                                final moved = order.removeAt(i);
+                                order.insert(i + 1, moved);
+                              }),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => setDialogState(() {
+                hidden.clear();
+                order
+                  ..clear()
+                  ..addAll(all.map((b) => b.id));
+              }),
+              child: const Text('Mặc định'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Lưu'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    rebuild(() {
+      toolbarHidden = hidden;
+      toolbarOrder = order;
+    });
+    agent.savePreferences({
+      'toolbar_hidden': hidden.toList(),
+      'toolbar_order': order,
+    });
+  }
+
   List<ToolButton?> shellTools(_ShellState s) {
     final tools = (agent.state['tools'] as Map?) ?? const {};
     final viewRow = singleSelectedOnline;
@@ -833,6 +977,11 @@ extension _ConsoleShell on _ConsoleState {
           'Thanh xem nhanh',
           checked: quickView,
           onPressed: toggleQuickView,
+        ),
+        const ToolEntry.divider(),
+        ToolEntry(
+          'Tùy chỉnh thanh công cụ…',
+          onPressed: showToolbarCustomise,
         ),
       ]),
       ShellMenu('Trợ giúp', [

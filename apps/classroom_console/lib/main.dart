@@ -414,6 +414,9 @@ class _ConsoleState extends State<Console> with WindowListener {
   bool gridAuto = true;
   bool showOffline = true;
   bool quickView = false;
+  Set<String> toolbarHidden = {};
+  List<String> toolbarOrder = [];
+  final List<OverlayEntry> pinnedToolbars = [];
   StudentSort sortMode = StudentSort.none;
   double gridSize = 300;
   final selected = <String>{};
@@ -1290,6 +1293,14 @@ class _ConsoleState extends State<Console> with WindowListener {
       gridAuto = agent.preferences['grid_auto'] as bool? ?? true;
       showOffline = agent.preferences['show_offline'] as bool? ?? true;
       quickView = agent.preferences['quick_view'] as bool? ?? false;
+      toolbarHidden = {
+        for (final id in agent.preferences['toolbar_hidden'] as List? ?? const [])
+          '$id',
+      };
+      toolbarOrder = [
+        for (final id in agent.preferences['toolbar_order'] as List? ?? const [])
+          '$id',
+      ];
       sortMode = StudentSort.fromId(agent.preferences['sort']);
       mode = ShellMode.fromId(agent.preferences['shell_mode']);
       iconStyle = IconStyle.fromId(agent.preferences['icon_style']);
@@ -1402,7 +1413,11 @@ class _ConsoleState extends State<Console> with WindowListener {
           Column(
             children: [
               ShellMenuBar(menus: shellMenus(shell)),
-              ShellToolbar(items: shellTools(shell)),
+              ShellToolbar(
+                items: toolbarLayout(shellTools(shell)),
+                onCustomize: showToolbarCustomise,
+                onPin: pinToolbar,
+              ),
               shellGroupBar(),
               if (quickView) shellQuickView(shell),
               if (shownError != null)

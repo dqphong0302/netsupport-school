@@ -111,13 +111,24 @@ const _overflowWidth = 26.0;
 /// The v11 main toolbar. `null` items are group separators. Buttons that do
 /// not fit move into a trailing ► menu.
 class ShellToolbar extends StatelessWidget {
-  const ShellToolbar({super.key, required this.items});
+  const ShellToolbar({
+    super.key,
+    required this.items,
+    this.onCustomize,
+    this.onPin,
+  });
 
   final List<ToolButton?> items;
 
+  /// Right-click on the toolbar opens the customise dialog.
+  final VoidCallback? onCustomize;
+
+  /// Pins a dropdown into a floating panel.
+  final ValueChanged<ToolButton>? onPin;
+
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final bar = Container(
       height: 62,
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -157,7 +168,11 @@ class ShellToolbar extends StatelessWidget {
               for (final item in shown)
                 item == null
                     ? const _Separator()
-                    : _ToolbarButton(key: ValueKey('tool-${item.id}'), item),
+                    : _ToolbarButton(
+                        key: ValueKey('tool-${item.id}'),
+                        item,
+                        onPin: onPin,
+                      ),
               const Spacer(),
               if (hidden.isNotEmpty) _OverflowButton(hidden),
             ],
@@ -165,6 +180,7 @@ class ShellToolbar extends StatelessWidget {
         },
       ),
     );
+    return bar;
   }
 }
 
@@ -184,9 +200,10 @@ class _Separator extends StatelessWidget {
 }
 
 class _ToolbarButton extends StatelessWidget {
-  const _ToolbarButton(this.item, {super.key});
+  const _ToolbarButton(this.item, {super.key, this.onPin});
 
   final ToolButton item;
+  final ValueChanged<ToolButton>? onPin;
 
   @override
   Widget build(BuildContext context) {
@@ -196,6 +213,9 @@ class _ToolbarButton extends StatelessWidget {
       waitDuration: const Duration(milliseconds: 500),
       child: InkWell(
         onTap: enabled ? onTap : null,
+        onLongPress: item.entries != null && onPin != null
+            ? () => onPin!(item)
+            : null,
         borderRadius: BorderRadius.circular(3),
         hoverColor: const Color(0x332b6cb0),
         child: Container(
@@ -283,4 +303,92 @@ class _OverflowButton extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// A dropdown pinned into a floating, draggable panel (v11 toolbar pin).
+class PinnedToolbarPanel extends StatefulWidget {
+  const PinnedToolbarPanel({
+    super.key,
+    required this.title,
+    required this.entries,
+    required this.onClose,
+  });
+
+  final String title;
+  final List<ToolEntry> entries;
+  final VoidCallback onClose;
+
+  @override
+  State<PinnedToolbarPanel> createState() => _PinnedToolbarPanelState();
+}
+
+class _PinnedToolbarPanelState extends State<PinnedToolbarPanel> {
+  Offset position = const Offset(220, 120);
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: position.dx,
+      top: position.dy,
+      child: Material(
+        elevation: 10,
+        borderRadius: BorderRadius.circular(4),
+        child: SizedBox(
+          width: 270,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanUpdate: (d) => setState(() => position += d.delta),
+                child: Container(
+                  height: 28,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  color: const Color(0xff3874c8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        key: const ValueKey('pinned-close'),
+                        onTap: widget.onClose,
+                        child: const Icon(
+                          Icons.close,
+                          size: 15,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final e in buildMenuEntries(widget.entries))
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: e,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

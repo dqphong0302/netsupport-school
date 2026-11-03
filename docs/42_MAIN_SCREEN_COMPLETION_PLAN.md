@@ -41,10 +41,11 @@ Chưa có (không tìm thấy trong code):
 thumbnail toàn màn hình, Enter mở View máy đang chọn, Ctrl/Cmd+A chọn máy online,
 **P0.4** context menu đầy đủ (View, Lock/Blank/Unlock, Message, Chat, Launch,
 Website, Reboot/Shutdown/Logout, Properties), **P0.5** status bar thêm nhãn mã
-hoá + fingerprint. `flutter test` 181 pass.
+hoá + fingerprint; **P0.2** tùy chỉnh thanh công cụ (ẩn/hiện, sắp xếp, lưu
+preferences; menu Xem → "Tùy chỉnh thanh công cụ…") và ghim dropdown thành panel
+nổi kéo được (nhấn giữ nút toolbar). `flutter test` 181 pass.
 
-Còn lại: P0.2 (customise toolbar + ghim dropdown), P0.6 (đưa cửa sổ có sẵn vào
-mode bar), toàn bộ P1.
+Còn lại: P0.6 (đưa cửa sổ có sẵn vào mode bar), toàn bộ P1.
 
 ## 2. Ưu tiên
 

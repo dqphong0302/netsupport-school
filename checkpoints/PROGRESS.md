@@ -5783,3 +5783,20 @@ Risks: Quick View defaults off to keep existing widget tests unambiguous; P0.2
 (toolbar customise/pin) and P0.6 (windows into mode bar) are not started.
 
 Next: P0.2, then P0.6 one mode at a time.
+
+## Main screen P0.2: toolbar customise and pin (2026-11-02)
+
+Changed: toolbar buttons can be hidden and reordered from View -> "Tuy chinh
+thanh cong cu..."; the layout is stored in preferences (`toolbar_hidden`,
+`toolbar_order`) and a custom order drops the default group separators. Holding
+a dropdown button pins it into a floating, draggable panel over the main window
+(`PinnedToolbarPanel`), closable from its title bar. A pin row inside the menu
+was tried first and broke two existing menu tests, so pinning is a long-press.
+
+Verified: `flutter test` 181 pass; `flutter analyze` clean apart from the
+existing observe_test info. No Rust change.
+
+Risks: pinned panels live in an app overlay, not a separate OS window; they are
+not restored after a restart.
+
+Next: P0.6, one mode at a time.
