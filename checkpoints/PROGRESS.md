@@ -5850,3 +5850,10 @@ before LAN deployment since Rust `apps/classroom` changed.
 
 Next: P2 items once Phase 6/7 backends exist, or paired release build + real LAN
 acceptance testing.
+
+## 2026-12-17 — Kế hoạch 200 Student
+
+Đã fast-forward main đến f80e81f và kiểm tra ancestry của ui-v11-plan-assets.
+[Đề xuất 200 máy](../docs/43_CLASSROOM_200.md) giảm lượt hỏi ảnh theo sĩ số.
+Đã rà mã listener, chu kỳ và ước tính JPEG. Chưa sửa runtime, build hoặc đo LAN.
+Bước tiếp theo là tái hiện giới hạn monitoring 64 peer ở 63/64/65 kết nối.
