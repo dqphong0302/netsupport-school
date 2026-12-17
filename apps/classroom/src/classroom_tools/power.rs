@@ -21,6 +21,7 @@ enum Op {
     Logout,
     ClipboardBlock,
     ClipboardAllow,
+    Cad,
 }
 fn parse(op: &str) -> Option<Op> {
     Some(match op {
@@ -32,8 +33,32 @@ fn parse(op: &str) -> Option<Op> {
         "logout" => Op::Logout,
         "clipboard_block" => Op::ClipboardBlock,
         "clipboard_allow" => Op::ClipboardAllow,
+        "cad" => Op::Cad,
         _ => return None,
     })
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn send_cad() -> Result<()> {
+    use windows::core::{s, w};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    type SendSasFn = unsafe extern "system" fn(i32);
+    // SAFETY: Loading sas.dll and invoking SendSAS(FALSE) is the documented
+    // Windows API for synthesizing Ctrl+Alt+Del; we check for null handles.
+    unsafe {
+        let module = LoadLibraryW(w!("sas.dll")).context("Could not load sas.dll")?;
+        let proc = GetProcAddress(module, s!("SendSAS"))
+            .ok_or_else(|| anyhow::anyhow!("SendSAS export not found in sas.dll"))?;
+        let func: SendSasFn = std::mem::transmute(proc);
+        func(0);
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn send_cad() -> Result<()> {
+    anyhow::bail!("Ctrl+Alt+Del is only supported on Windows")
 }
 
 #[cfg(windows)]
@@ -118,6 +143,15 @@ pub(super) fn run(p: ToolPacket, inbox: Arc<Inbox>) {
             info!(job_id=%p.id,"Student screen unlocked by Teacher");
             inbox.event(&p.id, "complete", "", 0);
         }
+        Op::Cad => match send_cad() {
+            Ok(()) => {
+                info!(job_id=%p.id,"Sent Ctrl+Alt+Del (SAS) on Student");
+                inbox.event(&p.id, "complete", "", 0);
+            }
+            Err(error) => {
+                inbox.event(&p.id, "error", &error.to_string(), 0);
+            }
+        },
         Op::ClipboardBlock | Op::ClipboardAllow => {
             match inbox.set_clipboard_block(op == Op::ClipboardBlock) {
                 Ok(()) => {

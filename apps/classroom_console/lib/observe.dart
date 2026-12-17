@@ -73,6 +73,12 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
   String displayMode = 'fill';
   Size? autoSizedSource;
   bool sizingWindow = false;
+  late String currentStudentId = widget.studentId;
+  late String currentName = widget.name;
+  late String currentIp = widget.ip;
+  late Uint8List? currentPreview = widget.previewImage;
+  bool showNavigation = false;
+  bool blankedByView = false;
 
   Future<void> sizeWindowToSource(Map<String, dynamic> value) async {
     final source = Size(
@@ -265,7 +271,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
         limit: limit.toInt() * 1024 * 1024,
         active: () => !closing,
         submit: (staged) => widget.agent.commandChecked('tool_file', [
-          widget.studentId,
+          currentStudentId,
         ], staged),
       );
     } catch (e) {
@@ -301,9 +307,9 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
 
   void syncWindowTitle() {
     final controlling = mode != 'observe' && view['phase'] == 'live';
-    final address = widget.ip.isEmpty ? '' : ' · ${widget.ip}';
+    final address = currentIp.isEmpty ? '' : ' · $currentIp';
     final title =
-        '${controlling ? 'Điều khiển' : 'Quan sát'} · ${widget.name}$address';
+        '${controlling ? 'Điều khiển' : 'Quan sát'} · $currentName$address';
     if (title == lastWindowTitle) return;
     lastWindowTitle = title;
     unawaited(windowManager.setTitle(title));
@@ -395,7 +401,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
       : 'observe';
   Map<String, dynamic> get view {
     final value = widget.agent.state['observe'];
-    return value is Map && value['id'] == widget.studentId
+    return value is Map && value['id'] == currentStudentId
         ? Map<String, dynamic>.from(value)
         : {};
   }
@@ -409,10 +415,136 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
       stats['connected'] != false &&
       (stats['sequence'] as num? ?? 0) > 0;
   bool get studentOnline => widget.agent.students.any(
-    (row) => row['id'] == widget.studentId && row['online'] == true,
+    (row) => row['id'] == currentStudentId && row['online'] == true,
   );
   bool get canSwitchMode => live;
   bool get classControl => view['class_control'] == true;
+
+  List<Map<String, dynamic>> get navStudents => [
+    for (final row in widget.agent.students)
+      if (row['online'] == true) row,
+  ];
+
+  int get currentNavIndex =>
+      navStudents.indexWhere((r) => '${r['id']}' == currentStudentId);
+
+  Map? get currentCapabilities {
+    final tools = widget.agent.state['tools'];
+    if (tools is! Map) return null;
+    final caps = tools['capabilities'];
+    if (caps is! Map) return null;
+    final entry = caps[currentStudentId];
+    return entry is Map ? entry : null;
+  }
+
+  bool get supportsCad =>
+      currentCapabilities?['power'] == 1 && currentCapabilities?['cad'] == 1;
+
+  bool get supportsBlank =>
+      currentCapabilities?['power'] == 1 && currentCapabilities?['blank'] == 1;
+
+  bool get isCurrentBlanked {
+    final tools = widget.agent.state['tools'];
+    if (tools is! Map) return false;
+    final list = tools['blanked'];
+    return list is List && list.contains(currentStudentId);
+  }
+
+  Future<void> unblankIfTemporary(String id) async {
+    if (!blankedByView) return;
+    blankedByView = false;
+    try {
+      await widget.agent.request(
+        'tool_power',
+        selected: [id],
+        input: const {'op': 'unlock'},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> toggleViewBlank() async {
+    if (!supportsBlank || !widget.agent.connected) return;
+    final blanking = !isCurrentBlanked;
+    final result = await widget.agent.request(
+      'tool_power',
+      selected: [currentStudentId],
+      input: {'op': blanking ? 'blank' : 'unlock'},
+    );
+    if (!mounted) return;
+    if (result['ok'] == true) {
+      setState(() => blankedByView = blanking);
+    } else if (result['error'] != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${result['error']}')),
+      );
+    }
+    revealChrome();
+  }
+
+  Future<void> sendCtrlAltDel() async {
+    if (!supportsCad || !widget.agent.connected) return;
+    final result = await widget.agent.request(
+      'observe_cad',
+      selected: [currentStudentId],
+    );
+    if (!mounted) return;
+    if (result['ok'] != true && result['error'] != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${result['error']}')),
+      );
+    }
+    revealChrome();
+  }
+
+  Future<void> switchStudent(Map<String, dynamic> row) async {
+    final nextId = '${row['id'] ?? ''}';
+    if (nextId.isEmpty || nextId == currentStudentId || closing) return;
+    final previousId = currentStudentId;
+    final previousSurface = view['surface'];
+    releaseHeldInput();
+    await unblankIfTemporary(previousId);
+    modeRequestTimer?.cancel();
+    unawaited(
+      widget.agent.command(
+        'observe_close',
+        [previousId],
+        {'surface': previousSurface, 'window_pid': pid},
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      currentStudentId = nextId;
+      currentName = '${row['name'] ?? 'Student'}';
+      currentIp = '${row['ip'] ?? ''}';
+      currentPreview = widget.agent.images[nextId];
+      hasEverBeenLive = false;
+      reconnecting = false;
+      reconnectAttempts = 0;
+      interruptedAt = null;
+      lastFreshFrame = null;
+      lastSourceSequence = null;
+      lastFrameSurface = null;
+      path = null;
+      stats = {};
+      requestedMode = null;
+      modeError = null;
+      nativeError = null;
+      controlRecovery.reset();
+      previouslyOnline = true;
+    });
+    syncWindowTitle();
+    syncSystemKeys();
+    revealChrome();
+    await openObserve();
+  }
+
+  void stepStudent(int delta) {
+    final list = navStudents;
+    if (list.length < 2) return;
+    final idx = currentNavIndex;
+    final next = idx < 0 ? 0 : (idx + delta) % list.length;
+    unawaited(switchStudent(list[next]));
+  }
 
   /// Negotiated codec for the footer (also shown in Session stats).
   String? get sessionCodec => ObserveStatsData.codecLabel(
@@ -443,7 +575,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
             );
           }
           path = await files.invokeMethod<String>('saveScreenshot', {
-            'name': widget.name,
+            'name': currentName,
             'png': png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
           });
         } finally {
@@ -451,7 +583,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
         }
       } else {
         path = await files.invokeMethod<String>('screenshot', {
-          'name': widget.name,
+          'name': currentName,
         });
       }
       if (!mounted || path == null) return;
@@ -477,7 +609,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
       context: context,
       builder: (context) => AppDialog(
         icon: Icons.chat_outlined,
-        title: 'Nhắn tin cho ${widget.name}',
+        title: 'Nhắn tin cho $currentName',
         subtitle: 'Tin nhắn hiện trên màn hình của học viên này.',
         width: 480,
         actions: [
@@ -503,7 +635,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
     if (text != null && text.trim().isNotEmpty) {
       await widget.agent.command(
         'tool_message',
-        [widget.studentId],
+        [currentStudentId],
         {'text': text.trim(), 'allow_reply': true},
       );
     }
@@ -520,7 +652,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
         {'directory': widget.agent.endpoint.parent.path},
       );
       if (picked != null) {
-        await widget.agent.command('tool_file', [widget.studentId], picked);
+        await widget.agent.command('tool_file', [currentStudentId], picked);
       }
     } on PlatformException catch (e) {
       if (mounted) {
@@ -551,7 +683,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
     // Heartbeat must not depend on texture stats, attachment or video progress.
     inputHeartbeat = Timer.periodic(const Duration(milliseconds: 500), (_) {
       if (!closing && widget.agent.connected) {
-        widget.agent.observeInput(widget.studentId, {'action': 'keepalive'});
+        widget.agent.observeInput(currentStudentId, {'action': 'keepalive'});
         unawaited(reconcileFocus());
       }
     });
@@ -565,7 +697,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
     if (!closing &&
         request != null &&
         request.length >= 2 &&
-        request[0] == widget.studentId &&
+        request[0] == currentStudentId &&
         request[1] != lastFocusRequest) {
       lastFocusRequest = request[1] as int;
       unawaited(() async {
@@ -636,7 +768,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
     try {
       await widget.agent.commandChecked(
         'observe_open',
-        [widget.studentId],
+        [currentStudentId],
         {
           // Initial attempts can already be running while this Flutter engine
           // starts. Only recovery of an established session may replace one.
@@ -872,7 +1004,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
   }
 
   void input(Map<String, dynamic> value) {
-    if (controls) widget.agent.observeInput(widget.studentId, value);
+    if (controls) widget.agent.observeInput(currentStudentId, value);
   }
 
   void switchMode(String value, {bool recovery = false}) {
@@ -895,7 +1027,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
         modeError = 'Học viên không phản hồi · Hãy đổi chế độ lại';
       });
     });
-    widget.agent.observeInput(widget.studentId, {'action': value});
+    widget.agent.observeInput(currentStudentId, {'action': value});
     focus.requestFocus();
   }
 
@@ -904,6 +1036,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
     if (closing) return;
     final surface = view['surface'];
     releaseHeldInput();
+    await unblankIfTemporary(currentStudentId);
     inputHeartbeat?.cancel();
     recoveryWatch?.cancel();
     tick?.cancel();
@@ -931,7 +1064,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
       unawaited(
         widget.agent.command(
           'observe_close',
-          [widget.studentId],
+          [currentStudentId],
           {'surface': surface, 'window_pid': pid},
         ),
       );
@@ -1105,7 +1238,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
 
   Widget video(Size size, {Size? source, BoxFit? fit}) {
     Widget pendingPreview() {
-      final preview = widget.previewImage;
+      final preview = currentPreview;
       return Stack(
         fit: StackFit.expand,
         children: [
@@ -1384,6 +1517,88 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _navigationStrip() {
+    final students = navStudents;
+    if (students.isEmpty) return const SizedBox.shrink();
+    return Container(
+      key: const ValueKey('observe-nav-strip'),
+      height: 76,
+      width: double.infinity,
+      decoration: const BoxDecoration(
+        color: Color(0xffe9eff7),
+        border: Border(top: BorderSide(color: Color(0xffc7d1df))),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: students.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final row = students[i];
+          final id = '${row['id']}';
+          final name = '${row['name'] ?? id}';
+          final active = id == currentStudentId;
+          final thumb = widget.agent.images[id];
+          return InkWell(
+            key: ValueKey('observe-nav-item-$id'),
+            borderRadius: BorderRadius.circular(5),
+            onTap: () => unawaited(switchStudent(row)),
+            child: Container(
+              width: 112,
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: active ? const Color(0xffd2e3fc) : Colors.white,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(
+                  color: active
+                      ? const Color(0xff3874c8)
+                      : const Color(0xffb5c0d0),
+                  width: active ? 2 : 1,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: thumb != null
+                          ? Image.memory(
+                              thumb,
+                              fit: BoxFit.cover,
+                              width: double.infinity,
+                              gaplessPlayback: true,
+                            )
+                          : const ColoredBox(
+                              color: Color(0xff1e293b),
+                              child: Center(
+                                child: Icon(
+                                  Icons.desktop_windows_outlined,
+                                  size: 18,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1677,7 +1892,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
                             onPressed: () {
                               widget.agent.request(
                                 'files_window',
-                                selected: [widget.studentId],
+                                selected: [currentStudentId],
                               );
                               revealChrome();
                             },
@@ -1696,8 +1911,95 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
                             onPressed: () {
                               widget.agent.request(
                                 'activity_window',
-                                selected: [widget.studentId],
+                                selected: [currentStudentId],
                               );
+                              revealChrome();
+                            },
+                          ),
+                          if (supportsCad)
+                            TextButton.icon(
+                              key: const ValueKey('observe-cad-button'),
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(0, 32),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: sendCtrlAltDel,
+                              icon: const TIcon(Icons.keyboard_command_key, size: 16),
+                              label: const Text(
+                                'Ctrl+Alt+Del',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          if (supportsBlank)
+                            IconButton(
+                              key: const ValueKey('observe-blank-button'),
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size(32, 32),
+                                padding: const EdgeInsets.all(4),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              tooltip: isCurrentBlanked
+                                  ? 'Bật lại màn hình học viên'
+                                  : 'Tắt màn hình tạm khi đang xem (Blank)',
+                              isSelected: isCurrentBlanked,
+                              icon: const TIcon(
+                                Icons.desktop_access_disabled_outlined,
+                                size: 19,
+                              ),
+                              selectedIcon: const TIcon(
+                                Icons.desktop_access_disabled,
+                                size: 19,
+                              ),
+                              onPressed: toggleViewBlank,
+                            ),
+                          if (navStudents.length > 1) ...[
+                            IconButton(
+                              key: const ValueKey('observe-nav-prev'),
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size(30, 32),
+                                padding: const EdgeInsets.all(2),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              tooltip: 'Máy trước',
+                              icon: const TIcon(Icons.chevron_left, size: 20),
+                              onPressed: () => stepStudent(-1),
+                            ),
+                            IconButton(
+                              key: const ValueKey('observe-nav-next'),
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size(30, 32),
+                                padding: const EdgeInsets.all(2),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              tooltip: 'Máy sau',
+                              icon: const TIcon(Icons.chevron_right, size: 20),
+                              onPressed: () => stepStudent(1),
+                            ),
+                          ],
+                          IconButton(
+                            key: const ValueKey('observe-nav-toggle'),
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(32, 32),
+                              padding: const EdgeInsets.all(4),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            tooltip: showNavigation
+                                ? 'Ẩn bảng điều hướng thumbnail'
+                                : 'Hiện bảng điều hướng thumbnail',
+                            isSelected: showNavigation,
+                            icon: const TIcon(
+                              Icons.view_carousel_outlined,
+                              size: 19,
+                            ),
+                            selectedIcon: const TIcon(
+                              Icons.view_carousel,
+                              size: 19,
+                            ),
+                            onPressed: () {
+                              setState(() => showNavigation = !showNavigation);
                               revealChrome();
                             },
                           ),
@@ -1761,7 +2063,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
                             else ...[
                               Expanded(
                                 child: Text(
-                                  widget.name,
+                                  currentName,
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w600,
                                   ),
@@ -1775,6 +2077,7 @@ class _ObserveWindowState extends State<ObserveWindow> with WindowListener {
                       },
                     ),
                   ),
+                  if (showNavigation) _navigationStrip(),
                   if (error != null && error.isNotEmpty)
                     Container(
                       width: double.infinity,

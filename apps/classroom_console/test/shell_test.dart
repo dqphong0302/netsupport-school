@@ -12,9 +12,21 @@ class LiveAgent extends Agent {
   @override
   bool get connected => true;
   String? observed;
+  final List<String> requests = [];
   @override
   Future<void> openObserve(Map<String, dynamic> row) async {
     observed = row['id'] as String;
+  }
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String action, {
+    Iterable<String> selected = const [],
+    Map<String, dynamic>? input,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    requests.add(action);
+    return {'ok': true};
   }
 }
 
@@ -190,6 +202,53 @@ void main() {
     await tester.tap(find.byIcon(Icons.more_vert).first);
     await tester.pumpAndSettle();
     expect(find.text('Quan sát màn hình'), findsOneWidget);
+    await settleTimers(tester);
+  });
+
+  testWidgets('P1.1 Tutor Toolbar appears on minimize/menu and restores', (
+    tester,
+  ) async {
+    final agent = await pump(tester, const Size(1280, 800));
+    await tester.tap(find.byKey(const ValueKey('menu-Xem')));
+    await tester.pumpAndSettle();
+    await tapMenuItem(tester, 'Thu nhỏ thành Tutor Toolbar');
+    expect(find.byKey(const ValueKey('tutor-toolbar')), findsOneWidget);
+    for (final id in const [
+      'mute',
+      'notes',
+      'scan',
+      'chat',
+      'message',
+      'announce',
+      'show',
+      'lock',
+      'blank_all',
+      'block_internet',
+      'restore',
+    ]) {
+      expect(find.byKey(ValueKey('tutor-toolbar-$id')), findsOneWidget);
+    }
+    // Audio buttons are disabled in Phase 1.
+    expect(
+      tester.widget<InkWell>(find.byKey(const ValueKey('tutor-toolbar-mute')))
+          .onTap,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<InkWell>(find.byKey(const ValueKey('tutor-toolbar-announce')))
+          .onTap,
+      isNull,
+    );
+    // Block Internet toggles block_all directly from the floating bar.
+    await tester.tap(find.byKey(const ValueKey('tutor-toolbar-block_internet')));
+    await tester.pumpAndSettle();
+    expect(agent.requests.last, 'tool_policy');
+    // Restore brings back the full main window.
+    await tester.tap(find.byKey(const ValueKey('tutor-toolbar-restore')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tutor-toolbar')), findsNothing);
+    expect(find.byKey(const ValueKey('menu-Xem')), findsOneWidget);
     await settleTimers(tester);
   });
 }

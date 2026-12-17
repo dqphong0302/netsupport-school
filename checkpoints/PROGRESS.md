@@ -5819,3 +5819,34 @@ window, so they draw their own header; a later pass can strip that header when
 embedded.
 
 Next: P1 items in docs/42.
+
+## Main screen P1.1–P1.5 completed (2026-12-17)
+
+Changed:
+- P1.1: Added `shell/tutor_toolbar.dart` floating Tutor Toolbar with Mute/Announce
+  disabled with Phase-1 tooltips, persistent teacher notes (`tutor_notes`), Scan,
+  Chat, Message, Show, Lock, Blank All, Block Internet (`tool_policy`), and Restore;
+  triggered on `onWindowMinimize` (toggleable in View menu) or directly via View menu.
+- P1.2: Added thumbnail navigation strip and Prev/Next student switching inside
+  `ObserveWindow` without closing the window (`ObserveControlRecovery.reset`).
+- P1.3: Added `observe_cad` IPC action and `Op::Cad` (`sas.dll` `SendSAS` on
+  Windows) plus temporary Blank toggle in `ObserveWindow` (auto-unlocks on switch
+  or close); both buttons hidden unless Student reports `cad == 1` / `blank == 1`.
+  Forwarded `blank`, `cad`, and `notes` in `Hub` capabilities snapshot.
+- P1.4: Added `class/rooms.dart` Known list (ID/MAC -> room) and Room mode filter
+  saved in `known_machines` / `active_room`, filtering roster, Group bar, Status
+  bar, Scan, selection, and class commands.
+- P1.5: Added right-click context menu on `ShellGroupBar` tabs (create from
+  selection, add/remove selected, rename, delete) and synced `shareClass` with
+  the active group/room.
+
+Verified: `flutter test` 185 pass; `flutter analyze` clean apart from the
+existing `test/observe_test.dart` info; `cargo fmt --check` clean; Rust
+`classroom_tools::tests` 25 pass (including `cad_requires_capability`).
+
+Risks: `SendSAS` requires Windows service/SoftwareSASGeneration policy at
+runtime on physical Windows; paired Teacher+Student release build should be run
+before LAN deployment since Rust `apps/classroom` changed.
+
+Next: P2 items once Phase 6/7 backends exist, or paired release build + real LAN
+acceptance testing.

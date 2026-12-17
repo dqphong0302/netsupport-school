@@ -958,7 +958,8 @@ impl Hub {
                     "shutdown",
                     "logout",
                     "clipboard_block",
-                    "clipboard_allow"
+                    "clipboard_allow",
+                    "cad"
                 ]
                 .contains(&op),
                 "Unknown power action"
@@ -1033,6 +1034,14 @@ impl Hub {
                 anyhow::ensure!(
                     s.capabilities.get(id).is_some_and(|c| c["blank"] == 1),
                     "A selected Student runs an older build without Blank screen; update it via Classroom first"
+                );
+            }
+        }
+        if action == "power" && input["op"] == "cad" {
+            for id in recipients {
+                anyhow::ensure!(
+                    s.capabilities.get(id).is_some_and(|c| c["cad"] == 1),
+                    "A selected Student does not support Ctrl+Alt+Del"
                 );
             }
         }
@@ -1730,7 +1739,7 @@ fn serve(
             }
         }
         if let Some(c) = &capability {
-            st.capabilities.insert(hello.student.clone(), json!({"hardware":c["hardware"],"monitoring_badge":c["monitoring_badge"],"terminal":c["terminal"],"dev_update":c["dev_update"],"connection_popup":c["connection_popup"],"fs":c["fs"],"screenshot":c["screenshot"],"recording":c["recording"],"website":c["website"],"launch":c["launch"],"power":c["power"],"guard":c["guard"],"copilot_network":c["copilot_network"],"activity":c["activity"],"vscode":c["vscode"],"vscode_list":c["vscode_list"],"apps":c["apps"],"apps_blocked":c["apps_blocked"],"apps_policy":c["apps_policy"],"internet":c["internet"],"internet_fp":c["internet_fp"],"vscode_fp":c["vscode_fp"],"copilot_blocked":c["copilot_blocked"],"mac":c["mac"],"os":c["os"],"arch":c["arch"],"build":c["build"],"pid":c["pid"]}));
+            st.capabilities.insert(hello.student.clone(), json!({"hardware":c["hardware"],"monitoring_badge":c["monitoring_badge"],"terminal":c["terminal"],"dev_update":c["dev_update"],"connection_popup":c["connection_popup"],"fs":c["fs"],"screenshot":c["screenshot"],"recording":c["recording"],"website":c["website"],"launch":c["launch"],"power":c["power"],"blank":c["blank"],"cad":c["cad"],"notes":c["notes"],"guard":c["guard"],"copilot_network":c["copilot_network"],"activity":c["activity"],"vscode":c["vscode"],"vscode_list":c["vscode_list"],"apps":c["apps"],"apps_blocked":c["apps_blocked"],"apps_policy":c["apps_policy"],"internet":c["internet"],"internet_fp":c["internet_fp"],"vscode_fp":c["vscode_fp"],"copilot_blocked":c["copilot_blocked"],"mac":c["mac"],"os":c["os"],"arch":c["arch"],"build":c["build"],"pid":c["pid"]}));
         }
         g
     };
@@ -2390,6 +2399,7 @@ pub fn student(
                     capabilities["locked"] = json!(u8::from(lock.is_some()));
                     capabilities["blanked"] = json!(u8::from(lock.is_some_and(|l| l.blank)));
                     capabilities["blank"] = json!(1);
+                    capabilities["cad"] = json!(u8::from(cfg!(windows)));
                     // Lets the Teacher wake this computer later (Wake-on-LAN).
                     if let Ok(std::net::SocketAddr::V4(local)) = s.local_addr() {
                         if let Some((Some(mac), _)) = platform::interface_details(*local.ip()) {
@@ -3826,6 +3836,29 @@ mod tests {
         complete("unlock");
         assert_eq!(hub.snapshot()["blanked"], json!([]));
         assert_eq!(hub.snapshot()["locked"], json!([]));
+    }
+
+    #[test]
+    fn cad_requires_capability() {
+        let temp = TestFolder(test_folder());
+        let outbox = temp.0.join("outbox");
+        fs::create_dir_all(&outbox).unwrap();
+        let hub = Arc::new(Hub::default());
+        {
+            let mut s = hub.0.lock().unwrap();
+            s.peers.insert("win".into(), 1);
+            s.peers.insert("mac".into(), 1);
+            s.capabilities
+                .insert("win".into(), json!({"power":1,"cad":1}));
+            s.capabilities
+                .insert("mac".into(), json!({"power":1,"cad":0}));
+        }
+        assert!(hub
+            .submit("power", &["mac".into()], &json!({"op":"cad"}), &outbox)
+            .is_err());
+        assert!(hub
+            .submit("power", &["win".into()], &json!({"op":"cad"}), &outbox)
+            .is_ok());
     }
 
     #[test]

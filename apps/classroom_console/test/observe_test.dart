@@ -13,6 +13,7 @@ class ObserveAgent extends Agent {
   ObserveAgent({Future<void> Function()? closeApplication})
     : super([], closeApplication: closeApplication);
   final inputs = <Map<String, dynamic>>[];
+  final commands = <(String, List<String>, Map<String, dynamic>?)>[];
   Completer<void>? closeAck;
   @override
   bool get connected => true;
@@ -35,7 +36,28 @@ class ObserveAgent extends Agent {
     Iterable<String> selected = const [],
     Map<String, dynamic>? input,
   ]) async {
+    commands.add((action, selected.toList(), input));
     if (action == 'observe_close') await closeAck?.future;
+  }
+
+  @override
+  Future<void> commandChecked(
+    String action, [
+    Iterable<String> selected = const [],
+    Map<String, dynamic>? input,
+  ]) async {
+    commands.add((action, selected.toList(), input));
+  }
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String action, {
+    Iterable<String> selected = const [],
+    Map<String, dynamic>? input,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    commands.add((action, selected.toList(), input));
+    return {'ok': true};
   }
 
   @override
@@ -1136,4 +1158,111 @@ void main() {
     await t.pumpWidget(const SizedBox());
     a.dispose();
   });
+
+  testWidgets(
+    'P1.2 & P1.3: View navigation strip switches Students and gates CAD/Blank on capabilities',
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(1280, 760));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('window_manager'),
+        (_) async => null,
+      );
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('classroom/observe'),
+        (call) async => call.method == 'attach' ? 1 : null,
+      );
+      final a = ObserveAgent()
+        ..state = {
+          'students': [
+            {'id': 'pc1', 'name': 'Máy 1', 'ip': '10.0.55.11', 'online': true},
+            {'id': 'pc2', 'name': 'Máy 2', 'ip': '10.0.55.12', 'online': true},
+          ],
+          'tools': {
+            'capabilities': {
+              'pc1': {'power': 1, 'cad': 1, 'blank': 1},
+              'pc2': {'power': 1},
+            },
+            'blanked': <String>[],
+          },
+          'observe': {
+            'id': 'pc1',
+            'phase': 'live',
+            'mode': 'observe',
+            'surface': '/tmp/s1',
+          },
+        };
+      await t.pumpWidget(
+        MaterialApp(
+          home: ObserveWindow(
+            agent: a,
+            studentId: 'pc1',
+            name: 'Máy 1',
+            ip: '10.0.55.11',
+          ),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 120));
+
+      // pc1 reports cad=1 and blank=1 -> both buttons are visible.
+      expect(find.byKey(const ValueKey('observe-cad-button')), findsOneWidget);
+      expect(find.byKey(const ValueKey('observe-blank-button')), findsOneWidget);
+
+      await t.tap(find.byKey(const ValueKey('observe-cad-button')));
+      await t.pump();
+      expect(
+        a.commands.any((c) => c.$1 == 'observe_cad' && c.$2.contains('pc1')),
+        isTrue,
+      );
+
+      await t.tap(find.byKey(const ValueKey('observe-blank-button')));
+      await t.pump();
+      expect(
+        a.commands.any(
+          (c) =>
+              c.$1 == 'tool_power' &&
+              c.$2.contains('pc1') &&
+              c.$3?['op'] == 'blank',
+        ),
+        isTrue,
+      );
+
+      // Open thumbnail navigation strip and switch to pc2 via Next button.
+      await t.tap(find.byKey(const ValueKey('observe-nav-toggle')));
+      await t.pump();
+      expect(find.byKey(const ValueKey('observe-nav-strip')), findsOneWidget);
+      expect(find.byKey(const ValueKey('observe-nav-item-pc2')), findsOneWidget);
+
+      await t.tap(find.byKey(const ValueKey('observe-nav-next')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 120));
+      // Switching unblanks pc1, closes pc1, and opens pc2 without closing window.
+      expect(
+        a.commands.any(
+          (c) =>
+              c.$1 == 'tool_power' &&
+              c.$2.contains('pc1') &&
+              c.$3?['op'] == 'unlock',
+        ),
+        isTrue,
+      );
+      expect(
+        a.commands.any((c) => c.$1 == 'observe_close' && c.$2.contains('pc1')),
+        isTrue,
+      );
+      expect(
+        a.commands.any((c) => c.$1 == 'observe_open' && c.$2.contains('pc2')),
+        isTrue,
+      );
+      // pc2 does not report cad or blank -> both buttons are hidden.
+      expect(find.byKey(const ValueKey('observe-cad-button')), findsNothing);
+      expect(find.byKey(const ValueKey('observe-blank-button')), findsNothing);
+
+      await t.pumpWidget(const SizedBox());
+      a.dispose();
+    },
+  );
 }

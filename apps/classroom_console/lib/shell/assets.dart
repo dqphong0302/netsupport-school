@@ -7,6 +7,7 @@ class ShellAssets {
   static String mode(String name) => 'assets/mode/$name.png';
   static String menu(String name) => 'assets/menu/$name.png';
   static String view(String name) => 'assets/view/$name.png';
+  static String tutorToolbar(String name) => 'assets/tutor_toolbar/$name.png';
   static String brand(String name) => 'assets/brand/$name.png';
 
   /// Badges exist at 12 px (base) and 16 px.

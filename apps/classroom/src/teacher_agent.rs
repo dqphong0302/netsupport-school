@@ -1490,6 +1490,7 @@ pub(super) fn run(
                     | "tool_launch"
                     | "tool_website"
                     | "tool_power"
+                    | "observe_cad"
                     | "tool_policy"
                     | "tool_vscode_policy"
                     | "tool_app_policy"
@@ -1569,6 +1570,8 @@ pub(super) fn run(
                                 &command.input,
                                 class_rules.ai.as_deref(),
                             )
+                        } else if command.action == "observe_cad" {
+                            json!({"op": "cad"})
                         } else {
                             command.input.clone()
                         };
@@ -1581,7 +1584,9 @@ pub(super) fn run(
                                 "website"
                             } else if command.action == "tool_launch" {
                                 "launch"
-                            } else if command.action == "tool_power" {
+                            } else if command.action == "tool_power"
+                                || command.action == "observe_cad"
+                            {
                                 "power"
                             } else if command.action == "tool_policy" {
                                 "policy"

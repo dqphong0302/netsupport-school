@@ -40,6 +40,7 @@ import 'class/communication.dart';
 import 'class/groups.dart';
 import 'class/layout_view.dart';
 import 'class/lesson.dart';
+import 'class/rooms.dart';
 import 'class/scan.dart';
 import 'class/visibility.dart';
 import 'draw/draw_window.dart';
@@ -50,6 +51,7 @@ import 'shell/mode_bar.dart';
 import 'shell/status_bar.dart';
 import 'shell/student_icons.dart';
 import 'shell/toolbar.dart';
+import 'shell/tutor_toolbar.dart';
 
 part 'console_shell.dart';
 
@@ -386,6 +388,10 @@ class _ConsoleState extends State<Console> with WindowListener {
   String group = 'all';
   List<StudentGroup> groups = [];
 
+  /// Known machines (by ID/MAC) and active Room mode filter (docs/42 P1.4).
+  List<KnownMachine> knownMachines = [];
+  String activeRoom = '';
+
   /// Classroom layout: saved icon places (fractions), lock and background.
   Map<String, Offset> layoutPositions = {};
   bool layoutLocked = false;
@@ -405,6 +411,14 @@ class _ConsoleState extends State<Console> with WindowListener {
   bool inGroup(Map<String, dynamic> r) =>
       currentGroup?.members.contains(r['id']) ?? true;
 
+  /// Whether a Student belongs to the active Room mode filter.
+  bool inRoom(Map<String, dynamic> r) => studentInRoom(
+    r,
+    activeRoom: activeRoom,
+    machines: knownMachines,
+    macs: knownMacs,
+  );
+
   /// `setState` for the shell extension in console_shell.dart.
   void rebuild(VoidCallback fn) => setState(fn);
 
@@ -414,6 +428,10 @@ class _ConsoleState extends State<Console> with WindowListener {
   bool gridAuto = true;
   bool showOffline = true;
   bool quickView = false;
+  bool tutorToolbarMode = false;
+  bool minimizeToTutorToolbar = true;
+  Rect? savedConsoleBounds;
+  bool restoringForTutorToolbar = false;
   Set<String> toolbarHidden = {};
   List<String> toolbarOrder = [];
   final List<OverlayEntry> pinnedToolbars = [];
@@ -432,7 +450,7 @@ class _ConsoleState extends State<Console> with WindowListener {
     final online = agent.students.where((r) => r['online'] == true);
     final targets = selectionMode
         ? online.where((r) => selected.contains(r['id']))
-        : online.where(inGroup);
+        : online.where((r) => inRoom(r) && inGroup(r));
     final ids = targets.map((r) => r['id'] as String).toList();
     if (ids.any((id) => !ready.contains(id))) return const [];
     return ids.where(ready.contains).toList();
@@ -1145,7 +1163,17 @@ class _ConsoleState extends State<Console> with WindowListener {
   }
 
   Future<void> shareClass() async {
-    if (await ensureScreenAccess()) await agent.command('share_class');
+    if (!await ensureScreenAccess()) return;
+    if (currentGroup != null || activeRoom.isNotEmpty) {
+      final ids = [
+        for (final r in agent.students)
+          if (r['online'] == true && inRoom(r) && inGroup(r)) '${r['id']}',
+      ];
+      if (ids.isEmpty) return;
+      await agent.command('share_selected', ids);
+      return;
+    }
+    await agent.command('share_class');
   }
 
   Future<void> shareSelected(List<String> ids) async {
@@ -1266,6 +1294,8 @@ class _ConsoleState extends State<Console> with WindowListener {
       gridAuto = agent.preferences['grid_auto'] as bool? ?? true;
       showOffline = agent.preferences['show_offline'] as bool? ?? true;
       quickView = agent.preferences['quick_view'] as bool? ?? false;
+      minimizeToTutorToolbar =
+          agent.preferences['minimize_to_tutor_toolbar'] as bool? ?? true;
       toolbarHidden = {
         for (final id in agent.preferences['toolbar_hidden'] as List? ?? const [])
           '$id',
@@ -1278,6 +1308,10 @@ class _ConsoleState extends State<Console> with WindowListener {
       mode = ShellMode.fromId(agent.preferences['shell_mode']);
       iconStyle = IconStyle.fromId(agent.preferences['icon_style']);
       groups = groupsFromPreferences(agent.preferences['groups']);
+      knownMachines = knownMachinesFromPreferences(
+        agent.preferences['known_machines'],
+      );
+      activeRoom = (agent.preferences['active_room'] as String? ?? '').trim();
       final places = agent.preferences['layout_positions'];
       layoutPositions = {
         if (places is Map)
@@ -1310,10 +1344,14 @@ class _ConsoleState extends State<Console> with WindowListener {
     havePresentationState = agent.state.containsKey('phase');
     if (n > request) {
       request = n;
-      windowManager.restore().then((_) async {
-        await windowManager.show();
-        await windowManager.focus();
-      });
+      if (tutorToolbarMode) {
+        exitTutorToolbar();
+      } else {
+        windowManager.restore().then((_) async {
+          await windowManager.show();
+          await windowManager.focus();
+        });
+      }
       if (agent.state['open_settings'] == true) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
@@ -1333,6 +1371,15 @@ class _ConsoleState extends State<Console> with WindowListener {
   }
 
   @override
+  void onWindowMinimize() {
+    if (minimizeToTutorToolbar &&
+        !tutorToolbarMode &&
+        !restoringForTutorToolbar) {
+      enterTutorToolbar(fromMinimize: true);
+    }
+  }
+
+  @override
   void dispose() {
     agent.removeListener(changed);
     toolActivity.removeListener(refresh);
@@ -1346,6 +1393,7 @@ class _ConsoleState extends State<Console> with WindowListener {
     final rows = sortStudents(
       agent.students
           .where((r) => showOffline || r['online'] == true)
+          .where(inRoom)
           .where(inGroup)
           .where(
             (r) => '${r['name']} ${r['ip']}'.toLowerCase().contains(
@@ -1355,7 +1403,9 @@ class _ConsoleState extends State<Console> with WindowListener {
           .toList(),
       sortMode,
     );
-    final online = agent.students.where((r) => r['online'] == true).length;
+    final online = agent.students
+        .where((r) => r['online'] == true && inRoom(r))
+        .length;
     final capturePermissionError =
         agent.error?.contains('TCC') == true ||
         agent.error?.contains('declined') == true;
@@ -1368,6 +1418,9 @@ class _ConsoleState extends State<Console> with WindowListener {
       if (row['id'] == shell.sourceId) {
         sourceName = row['name'] as String? ?? 'Student';
       }
+    }
+    if (tutorToolbarMode) {
+      return Scaffold(body: shellTutorToolbar(shell));
     }
     return CallbackShortcuts(
       bindings: {
@@ -1512,7 +1565,7 @@ class _ConsoleState extends State<Console> with WindowListener {
         ..clear()
         ..addAll([
           for (final r in agent.students)
-            if (r['online'] == true && inGroup(r)) '${r['id']}',
+            if (r['online'] == true && inRoom(r) && inGroup(r)) '${r['id']}',
         ]);
       anchorId = selected.isEmpty ? null : selected.first;
     });

@@ -123,9 +123,165 @@ extension _ConsoleShell on _ConsoleState {
     agent.savePreferences({'grid_auto': gridAuto, 'grid_size': gridSize});
   }
 
+  void setActiveRoom(String room) {
+    rebuild(() {
+      activeRoom = room.trim();
+      selected.clear();
+    });
+    agent.savePreferences({'active_room': activeRoom});
+  }
+
+  Future<void> openKnownMachines() async {
+    final result = await showKnownMachinesDialog(
+      context,
+      initialMachines: knownMachines,
+      initialActiveRoom: activeRoom,
+      liveStudents: agent.students,
+      knownMacs: knownMacs,
+    );
+    if (result == null) return;
+    rebuild(() {
+      knownMachines = result.machines;
+      activeRoom = result.activeRoom;
+      selected.clear();
+    });
+    await agent.savePreferences({
+      'known_machines': knownMachinesToPreferences(knownMachines),
+      'active_room': activeRoom,
+    });
+  }
+
   void toggleQuickView() {
     rebuild(() => quickView = !quickView);
     agent.savePreferences({'quick_view': quickView});
+  }
+
+  void toggleMinimizeToTutorToolbar() {
+    rebuild(() => minimizeToTutorToolbar = !minimizeToTutorToolbar);
+    agent.savePreferences({
+      'minimize_to_tutor_toolbar': minimizeToTutorToolbar,
+    });
+  }
+
+  Future<void> enterTutorToolbar({bool fromMinimize = false}) async {
+    if (tutorToolbarMode) return;
+    restoringForTutorToolbar = true;
+    rebuild(() => tutorToolbarMode = true);
+    try {
+      savedConsoleBounds ??= await windowManager.getBounds();
+      if (fromMinimize) {
+        await windowManager.restore();
+      }
+      await windowManager.setAlwaysOnTop(true);
+      await windowManager.setMinimumSize(const Size(540, 62));
+      Rect bounds = const Rect.fromLTWH(200, 32, 580, 68);
+      try {
+        final display = await screenRetriever.getPrimaryDisplay();
+        final pos = display.visiblePosition ?? Offset.zero;
+        final size = display.visibleSize ?? display.size;
+        final left = pos.dx + ((size.width - 580) / 2).clamp(0.0, size.width);
+        bounds = Rect.fromLTWH(left, pos.dy + 8, 580, 68);
+      } catch (_) {}
+      await windowManager.setBounds(bounds);
+      await windowManager.show();
+    } catch (_) {
+      // Headless tests have no native window manager.
+    } finally {
+      restoringForTutorToolbar = false;
+    }
+  }
+
+  Future<void> exitTutorToolbar() async {
+    if (!tutorToolbarMode) return;
+    rebuild(() => tutorToolbarMode = false);
+    try {
+      await windowManager.setAlwaysOnTop(false);
+      await windowManager.setMinimumSize(const Size(740, 520));
+      final target =
+          savedConsoleBounds ?? const Rect.fromLTWH(100, 80, 1280, 820);
+      savedConsoleBounds = null;
+      await windowManager.setBounds(target);
+      await windowManager.show();
+      await windowManager.focus();
+    } catch (_) {
+      // Headless tests have no native window manager.
+    }
+  }
+
+  Future<void> openTutorNotes() async {
+    if (tutorToolbarMode) await exitTutorToolbar();
+    if (!mounted) return;
+    final current = agent.preferences['tutor_notes'] as String? ?? '';
+    final updated = await showTutorNotesDialog(context, current);
+    if (updated != null) {
+      await agent.savePreferences({'tutor_notes': updated});
+    }
+  }
+
+  Future<void> toggleTutorBlockInternet() async {
+    final ids = toolRecipients;
+    if (ids.isEmpty) return;
+    final anyBlocked = ids.any(restrictedStudents(agent).containsKey);
+    final nextMode = anyBlocked ? 'open' : 'block_all';
+    await agent.request(
+      'tool_policy',
+      selected: ids,
+      input: {
+        'class_wide': !selectionMode && currentGroup == null,
+        'policy': {
+          'internet': {'mode': nextMode, 'rules': <String>[]},
+          'lease_minutes': 1440,
+        },
+      },
+    );
+  }
+
+  Widget shellTutorToolbar(_ShellState s) {
+    final ids = toolRecipients;
+    final anyBlocked = ids.any(restrictedStudents(agent).containsKey);
+    final anyLocked = lockedIds.isNotEmpty;
+    final anyBlanked = blankedIds.isNotEmpty;
+    return TutorToolbar(
+      sharing: s.presenting,
+      locked: anyLocked,
+      blanked: anyBlanked,
+      webBlocked: anyBlocked,
+      canShow: s.presenting
+          ? (agent.connected && !agent.commandBusy)
+          : (s.idle && s.online > 0),
+      toolsEnabled: s.toolsEnabled,
+      onlineCount: s.online,
+      onNotes: openTutorNotes,
+      onScan: s.online > 0
+          ? () async {
+              await exitTutorToolbar();
+              if (mounted) openScan();
+            }
+          : null,
+      onChat: s.toolsEnabled
+          ? () async {
+              await exitTutorToolbar();
+              if (mounted) openChat();
+            }
+          : null,
+      onMessage: s.toolsEnabled
+          ? () async {
+              await exitTutorToolbar();
+              if (mounted) sendClassMessage();
+            }
+          : null,
+      onShow: () {
+        if (s.presenting) {
+          agent.command('stop');
+        } else {
+          shareClass();
+        }
+      },
+      onLock: () => powerAction(anyLocked ? 'unlock' : 'lock'),
+      onBlankAll: () => powerAction(anyBlanked ? 'unlock' : 'blank'),
+      onBlockInternet: toggleTutorBlockInternet,
+      onRestore: exitTutorToolbar,
+    );
   }
 
   /// v11 Quick View bar: one button per online Student of the open group.
@@ -793,6 +949,29 @@ extension _ConsoleShell on _ConsoleState {
               : null,
         ),
         ToolEntry(
+          activeRoom.isEmpty
+              ? 'Chế độ phòng (Tất cả)'
+              : 'Chế độ phòng ($activeRoom)',
+          children: [
+            ToolEntry(
+              'Tất cả phòng',
+              checked: activeRoom.isEmpty,
+              onPressed: () => setActiveRoom(''),
+            ),
+            for (final r in roomNamesOf(knownMachines))
+              ToolEntry(
+                'Phòng $r',
+                checked: activeRoom == r,
+                onPressed: () => setActiveRoom(r),
+              ),
+            const ToolEntry.divider(),
+            ToolEntry(
+              'Quản lý danh sách máy đã biết…',
+              onPressed: openKnownMachines,
+            ),
+          ],
+        ),
+        ToolEntry(
           'Cài đặt lớp học…',
           icon: ShellAssets.toolbar('tb_settings'),
           onPressed: s.idle ? settings : null,
@@ -977,6 +1156,16 @@ extension _ConsoleShell on _ConsoleState {
           'Thanh xem nhanh',
           checked: quickView,
           onPressed: toggleQuickView,
+        ),
+        ToolEntry(
+          'Thu nhỏ thành Tutor Toolbar',
+          icon: ShellAssets.tutorToolbar('tt_restore'),
+          onPressed: enterTutorToolbar,
+        ),
+        ToolEntry(
+          'Tự hiện Tutor Toolbar khi thu nhỏ',
+          checked: minimizeToTutorToolbar,
+          onPressed: toggleMinimizeToTutorToolbar,
         ),
         const ToolEntry.divider(),
         ToolEntry(
@@ -1234,6 +1423,7 @@ extension _ConsoleShell on _ConsoleState {
               ? '${currentGroup?.name ?? 'Tất cả'} : ${s.rows.length}'
               : 'Đã chọn : ${selected.length}',
         ),
+        if (activeRoom.isNotEmpty) Text('Phòng : $activeRoom'),
         if (securityLabel.isNotEmpty) Text(securityLabel),
       ],
       trailing: [
@@ -1342,7 +1532,7 @@ extension _ConsoleShell on _ConsoleState {
     agent,
     ids: [
       for (final r in agent.students)
-        if (r['online'] == true && inGroup(r)) '${r['id']}',
+        if (r['online'] == true && inRoom(r) && inGroup(r)) '${r['id']}',
     ],
     title: 'Scan ${currentGroup?.name ?? 'cả lớp'}',
     onView: inspect,
@@ -1350,16 +1540,99 @@ extension _ConsoleShell on _ConsoleState {
 
   Widget shellGroupBar() => ShellGroupBar(
     groups: [
-      ShellGroup('all', 'Tất cả', agent.students.length),
-      for (final g in groups) ShellGroup(g.id, g.name, g.members.length),
+      ShellGroup('all', 'Tất cả', agent.students.where(inRoom).length),
+      for (final g in groups)
+        ShellGroup(
+          g.id,
+          g.name,
+          agent.students
+              .where((r) => inRoom(r) && g.members.contains(r['id']))
+              .length,
+        ),
     ],
     current: currentGroup == null ? 'all' : group,
     onSelect: (id) => rebuild(() {
       group = id;
       selected.clear();
     }),
+    onContextMenu: showGroupContextMenu,
     trailing: shellSearch(),
   );
+
+  Future<void> showGroupContextMenu(String groupId, Offset at) async {
+    final target = groups.where((g) => g.id == groupId).firstOrNull;
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: [
+        PopupMenuItem(
+          value: 'create',
+          enabled: selected.isNotEmpty,
+          child: const Text('Tạo nhóm từ máy đã chọn…'),
+        ),
+        if (target != null) ...[
+          PopupMenuItem(
+            value: 'add',
+            enabled: selected.isNotEmpty,
+            child: Text('Thêm máy đã chọn vào "${target.name}"'),
+          ),
+          PopupMenuItem(
+            value: 'remove',
+            enabled: selected.any(target.members.contains),
+            child: Text('Bớt máy đã chọn khỏi "${target.name}"'),
+          ),
+          const PopupMenuDivider(),
+          const PopupMenuItem(value: 'rename', child: Text('Đổi tên nhóm…')),
+          const PopupMenuItem(value: 'delete', child: Text('Xóa nhóm')),
+        ],
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'create':
+        final members = {...selected};
+        final name = await askGroupName(context, 'Tạo nhóm mới');
+        if (name == null) return;
+        final created = StudentGroup(newGroupId(groups), name, members);
+        rebuild(() {
+          groups = [...groups, created];
+          group = created.id;
+          selected.clear();
+        });
+        saveGroups();
+      case 'add':
+        if (target == null) return;
+        final added = {...selected};
+        rebuild(selected.clear);
+        updateGroup(
+          target.id,
+          (x) => x.copyWith(members: {...x.members, ...added}),
+        );
+      case 'remove':
+        if (target == null) return;
+        final removed = {...selected};
+        rebuild(selected.clear);
+        updateGroup(
+          target.id,
+          (x) => x.copyWith(members: x.members.difference(removed)),
+        );
+      case 'rename':
+        if (target == null) return;
+        final name = await askGroupName(context, 'Đổi tên nhóm', target.name);
+        if (name != null) updateGroup(target.id, (x) => x.copyWith(name: name));
+      case 'delete':
+        if (target == null) return;
+        rebuild(() {
+          groups = [
+            for (final x in groups)
+              if (x.id != target.id) x,
+          ];
+          if (group == target.id) group = 'all';
+          selected.clear();
+        });
+        saveGroups();
+    }
+  }
 
   void saveGroups() =>
       agent.savePreferences({'groups': groupsToPreferences(groups)});

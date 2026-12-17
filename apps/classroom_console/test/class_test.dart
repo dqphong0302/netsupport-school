@@ -387,4 +387,82 @@ void main() {
     expect(find.text('Quan sát màn hình'), findsOneWidget);
     await settleTimers(tester);
   });
+
+  testWidgets('P1.4 Known list and Room mode filter roster and persist', (
+    tester,
+  ) async {
+    final agent = await pump(tester);
+    await tester.tap(find.byKey(const ValueKey('menu-Lớp học')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chế độ phòng (Tất cả)'));
+    await tester.pumpAndSettle();
+    await tapMenuItem(tester, 'Quản lý danh sách máy đã biết…');
+
+    // Assign Máy 1 (id 0) and Máy 2 (id 1) to room A505.
+    await tester.enterText(find.byKey(const ValueKey('known-room-0')), 'A505');
+    await tester.enterText(find.byKey(const ValueKey('known-room-1')), 'A505');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('room-mode-dropdown')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Phòng A505').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('known-save-btn')));
+    await tester.pumpAndSettle();
+
+    expect(agent.preferences['active_room'], 'A505');
+    expect(find.text('Phòng : A505'), findsOneWidget);
+    expect(find.text('Máy 1'), findsOneWidget);
+    expect(find.text('Máy 2'), findsOneWidget);
+    expect(find.text('Máy 3'), findsNothing);
+    expect(find.text('Máy 4'), findsNothing);
+    await settleTimers(tester);
+  });
+
+  testWidgets('P1.5 Group bar right-click context menu creates, renames, deletes', (
+    tester,
+  ) async {
+    final agent = await pump(tester);
+    // Select Máy 1 and right-click the "Tất cả" tab to create a group.
+    await tester.tap(find.text('Máy 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('group-all')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tạo nhóm từ máy đã chọn…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('group-name')), 'Nhóm A');
+    await tester.tap(find.text('Lưu'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('group-g1')), findsOneWidget);
+    expect(find.text('Máy 1'), findsOneWidget);
+    expect(find.text('Máy 2'), findsNothing);
+
+    // Right-click the new group tab to rename it.
+    await tester.tap(
+      find.byKey(const ValueKey('group-g1')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Đổi tên nhóm…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('group-name')), 'Tổ 1');
+    await tester.tap(find.text('Lưu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tổ 1 : 1'), findsNWidgets(2));
+
+    // Right-click the group tab to delete it.
+    await tester.tap(
+      find.byKey(const ValueKey('group-g1')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Xóa nhóm'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('group-g1')), findsNothing);
+    expect(agent.preferences['groups'], isEmpty);
+    await settleTimers(tester);
+  });
 }

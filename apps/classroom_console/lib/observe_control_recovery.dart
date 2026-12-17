@@ -12,6 +12,14 @@ class ObserveControlRecovery {
     pending = false;
   }
 
+  void reset() {
+    wanted = false;
+    pending = false;
+    surface = null;
+    phase = null;
+    error = null;
+  }
+
   bool update({
     required bool connected,
     required String? phase,

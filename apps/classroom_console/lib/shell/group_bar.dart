@@ -17,12 +17,14 @@ class ShellGroupBar extends StatelessWidget {
     required this.groups,
     required this.current,
     required this.onSelect,
+    this.onContextMenu,
     this.trailing,
   });
 
   final List<ShellGroup> groups;
   final String current;
   final ValueChanged<String> onSelect;
+  final void Function(String groupId, Offset position)? onContextMenu;
   final Widget? trailing;
 
   @override
@@ -40,6 +42,9 @@ class ShellGroupBar extends StatelessWidget {
               group: g,
               selected: g.id == current,
               onTap: () => onSelect(g.id),
+              onContextMenu: onContextMenu == null
+                  ? null
+                  : (pos) => onContextMenu!(g.id, pos),
             ),
           const Spacer(),
           if (trailing != null)
@@ -56,16 +61,22 @@ class _GroupTab extends StatelessWidget {
     required this.group,
     required this.selected,
     required this.onTap,
+    this.onContextMenu,
   });
 
   final ShellGroup group;
   final bool selected;
   final VoidCallback onTap;
+  final ValueChanged<Offset>? onContextMenu;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(right: 2),
-    child: Material(
+    child: GestureDetector(
+      onSecondaryTapDown: onContextMenu == null
+          ? null
+          : (d) => onContextMenu!(d.globalPosition),
+      child: Material(
       color: selected ? Colors.white : const Color(0xffc9d0da),
       borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
       child: InkWell(
@@ -86,6 +97,7 @@ class _GroupTab extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     ),
   );

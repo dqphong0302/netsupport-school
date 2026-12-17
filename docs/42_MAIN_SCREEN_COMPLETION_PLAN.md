@@ -49,7 +49,35 @@ nổi kéo được (nhấn giữ nút toolbar). `flutter test` 181 pass.
 toolbar tương ứng chuyển mode thay vì mở cửa sổ rời. Typing/Audio không làm vì
 chưa có backend (Typing ở Phase 7, Audio ngoài phạm vi Phase 1).
 
-Còn lại: toàn bộ P1.
+### Cập nhật thực hiện P1 (2026-12-17)
+
+Đã hoàn thành toàn bộ **P1.1–P1.5**:
+- **P1.1** Tutor Toolbar khi thu nhỏ (`shell/tutor_toolbar.dart`): hiện thanh nổi
+  gồm Mute (disable kèm lý do Phase 1), Ghi chú (lưu `tutor_notes`), Quét, Chat,
+  Nhắn tin, Thông báo (disable kèm lý do Phase 1), Trình chiếu, Khóa, Tắt màn
+  hình (Blank All), Chặn Internet (`tool_policy`), và Khôi phục cửa sổ chính;
+  tự hiện khi `onWindowMinimize` (bật/tắt trong menu Xem).
+- **P1.2** Cửa sổ View (`observe.dart`): thêm dải điều hướng thumbnail
+  (`observe-nav-strip`), nút Trước/Sau (`observe-nav-prev`/`observe-nav-next`),
+  chuyển máy trực tiếp không cần đóng cửa sổ View.
+- **P1.3** Cửa sổ View (`observe.dart` + Rust `teacher_agent.rs`,
+  `classroom_tools.rs`, `power.rs`): thêm action `observe_cad` gửi `Ctrl+Alt+Del`
+  (dùng `sas.dll` `SendSAS` trên Windows), nút Blank tạm khi đang xem (tự mở
+  khóa khi đóng View hoặc chuyển máy); cả hai ẩn nếu Student không báo
+  capability (`cad == 1` / `blank == 1`). Đã bổ sung chuyển tiếp `blank`/`cad`/
+  `notes` trong `st.capabilities`.
+- **P1.4** Known list / Room mode (`class/rooms.dart`): lưu danh sách máy đã
+  biết theo ID/MAC kèm phòng trong `known_machines` và `active_room`, lọc danh
+  sách, Group bar và lệnh lớp theo phòng đang chọn; hiện `Phòng : <tên>` ở
+  Status bar.
+- **P1.5** Menu ngữ cảnh nhóm (`shell/group_bar.dart`, `console_shell.dart`):
+  nhấp chuột phải trên tab nhóm để tạo nhóm từ máy chọn, thêm/bớt máy, đổi tên,
+  xóa nhóm; đồng bộ lệnh `shareClass`, `toolRecipients`, `openScan`, `Ctrl+A`
+  theo nhóm và phòng đang mở.
+
+Xác minh: `flutter test` 185/185 pass, `flutter analyze` sạch (chỉ còn 1 info
+cũ ở `test/observe_test.dart`), `cargo fmt --check` sạch, `classroom_tools`
+Rust unit tests 25/25 pass. Còn lại: P2 (phụ thuộc backend Phase 6/7).
 
 ## 2. Ưu tiên
 
