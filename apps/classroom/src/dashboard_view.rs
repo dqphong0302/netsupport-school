@@ -1008,6 +1008,7 @@ mod tests {
                 height: 3,
                 pixels: vec![0x00ab_cd12; 12],
                 received_at: Instant::now(),
+                refresh_interval: std::time::Duration::from_secs(2),
                 sequence: 1,
             })),
         };

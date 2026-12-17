@@ -5857,3 +5857,25 @@ acceptance testing.
 [Đề xuất 200 máy](../docs/43_CLASSROOM_200.md) giảm lượt hỏi ảnh theo sĩ số.
 Đã rà mã listener, chu kỳ và ước tính JPEG. Chưa sửa runtime, build hoặc đo LAN.
 Bước tiếp theo là tái hiện giới hạn monitoring 64 peer ở 63/64/65 kết nối.
+
+## 2026-12-17 — Adaptive monitoring for 200 Students
+
+- Reproduced control registration failure at 129 and, after lifting that gate,
+  monitoring failure at 65. Both listeners now share the roster bound of 256.
+  Unique online IDs drive the [cadence table](../docs/43_CLASSROOM_200.md).
+  Requests are staggered, slow down immediately and speed up after 30 s stable.
+  Observe wakes the scheduler. Student tolerates 45 s idle between messages.
+  The console allows 1.5 refresh cycles before flagging a stale image.
+- On macOS loopback, 200 control sessions stayed connected through two rounds
+  of synthetic JPEG 480×270 replies. All 200 second frames were decoded. Last
+  run median request gap 10.020 s, p95 10.037 s. The Student idle test passed
+  after 31 s and Observe interrupted a pending snapshot. Rust fmt and Clippy
+  completed (warnings remain), 404 standard test executions passed across
+  classroom-app and control-transport. All 15 monitoring tests including the
+  opt-in cases passed. Flutter analyzer reported the existing observe_test.dart
+  info. Unrelated Dart formatting differences in main.dart were left intact.
+- No packaging, deployment or physical acceptance. Next, use a paired build
+  (legacy Student idle timeout is 8 s) for the wired 40/64/65/100/150/200 ladder.
+  Measure real image sizes, control p95, UI, thread and memory cost, reconnects
+  and the 60-minute soak. Projection profiles and the 1080p/40 gate are unchanged.
+- Flutter console tests passed (185/185).

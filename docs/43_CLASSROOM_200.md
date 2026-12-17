@@ -3,13 +3,12 @@
 Một Teacher, 200 Student Windows x64, LAN dây. Ưu tiên danh sách máy, lệnh
 điều khiển và ảnh giám sát. Giả định "frame gửi về" là thumbnail Student →
 Teacher. Không thêm tính năng. Chiếu Teacher → lớp là bài thử riêng khi cần.
-Đây là đề xuất, chưa đo ở 200 máy và không thay nghiệm thu [1080p/40](06_PERFORMANCE_ACCEPTANCE.md).
+Đã triển khai lịch ảnh và thử 200 phiên TCP trên loopback. Chưa đo ở 200 máy thật. Kết quả này không thay nghiệm thu [1080p/40](06_PERFORMANCE_ACCEPTANCE.md).
 
 ## 1. Giảm số lần yêu cầu ảnh tại Teacher
 
 Trong apps/classroom/src/monitoring.rs, mở rộng interval của ThumbnailBudget
-theo số Student online duy nhất toàn phòng, kể cả máy ngoài trang. Khi thiếu
-số liệu dùng số peer giám sát đang kết nối. Giữ chu kỳ do người dùng đặt nếu
+theo số Student online duy nhất toàn phòng, kể cả máy ngoài trang. Kênh giám sát chỉ nhận Student đã đăng ký trong roster. Giữ chu kỳ do người dùng đặt nếu
 chậm hơn. Bảng là thời gian tối thiểu giữa hai yêu cầu cùng máy.
 
 | Máy online | Đang hiện | Ngoài vùng nhìn | Tổng ảnh/s nếu hiện hết, mặc định 2 s |
@@ -23,8 +22,8 @@ chậm hơn. Bảng là thời gian tối thiểu giữa hai yêu cầu cùng m�
 - Chọn chu kỳ lớn nhất giữa cấu hình, bảng và số máy × byte JPEG trung bình
   × 8 / budget_kbps (ms, bỏ thành phần này khi budget bằng 0). Giữ quy tắc
   tắt HiDPI trên 40 máy. Tăng chu kỳ ngay, chỉ giảm khi sĩ số ổn định 30 s.
-- Giãn lịch theo ID và phân phối lượt yêu cầu đều theo thời gian, kể cả lúc
-  vào lớp hoặc đổi trang đồng loạt. Ưu tiên máy vừa hiện, bỏ lượt quá hạn,
+- Mỗi kết nối đến hạn giữ một lượt trong lịch chung, cách nhau 20 ms khi
+  có tối đa 40 máy và 40 ms ở lớp lớn. Xét lại trạng thái hiển thị mỗi giây, bỏ lượt quá hạn,
   tối đa một yêu cầu đang chờ mỗi máy. Giảm ngay từ khâu chụp, tránh gửi rồi bỏ.
   Giữ trường interval_ms trong giới hạn giao thức 1–10 s, Teacher tự chờ
   giữa các lần hỏi. Kiểm tra timeout khi chờ 30 s. Lệnh và heartbeat độc lập.
@@ -35,10 +34,13 @@ chậm hơn. Bảng là thời gian tối thiểu giữa hai yêu cầu cùng m�
 
 ## 2. Gỡ giới hạn kết nối trước khi chạy cả lớp
 
-1. Tái hiện ở 63/64/65 máy. Listener monitoring.rs giới hạn MAX_PEERS = 64
-   và tạo một thread mỗi peer. Kiểm tra riêng số máy online và số máy trả ảnh.
-   Rà giới hạn roster, hàng đợi sự kiện, socket và thời gian cập nhật lưới.
-2. Thử trần 256 kết nối giám sát có giới hạn, dọn phiên trùng theo ID, đo
+1. Đã tái hiện lỗi đăng ký ở máy 129 và lỗi nhận ảnh ở máy 65 sau khi
+   mở kênh điều khiển. Cả hai kênh nay dùng chung giới hạn 256 của roster.
+   Teacher thay phiên giám sát cũ theo ID. Vẫn có một thread mỗi peer giám sát.
+   Student chờ lệnh tối đa 45 s, đọc gói đã bắt đầu trong 8 s như trước.
+   **Cần cập nhật cả Student** vì bản cũ có thể ngắt kênh sau 8 s chờ.
+   Cảnh báo ảnh cũ dùng ngưỡng lớn hơn giữa cấu hình và 1,5 lần chu kỳ ảnh.
+2. Trên LAN thật, đo
    thread, RAM, CPU, handle và thời gian chờ khóa. Nếu quá tải, tách I/O chờ
    khỏi nhóm worker giải mã JPEG có giới hạn. Không tăng hàng đợi video.
 3. Kiểm thử các biên sĩ số, máy rời/vào lại, ảnh lớn, đổi trang và thao tác
@@ -73,3 +75,16 @@ chậm. Đo riêng giai đoạn lỗi và thời gian phục hồi. Lưu log the
   ≤ 10 Mbps. Không tăng liên tục RAM, handle hoặc số tác vụ chờ.
 - Nếu trượt, dừng ở mức gần nhất đạt, lưu chẩn đoán và thử lại đúng mức lỗi.
   Báo cáo riêng giám sát và chiếu, không suy rộng từ máy giả lập.
+
+
+## Chạy lại kiểm thử trên máy phát triển
+
+```sh
+cargo test -p classroom-app --bin Classroom monitoring:: -- --include-ignored --nocapture
+```
+
+Bài thử cần đủ descriptor cho 400 kết nối TCP hai đầu. 200 phiên đăng ký
+qua listener thật và phản hồi hai lượt JPEG 480×270 tổng hợp. Đo khoảng cách
+nhận yêu cầu ở phía mô phỏng, không đo độ trễ quang học. Bài riêng giữ
+Student chờ 31 giây rồi kiểm tra phản hồi ảnh và Observe. Chưa thử chụp
+200 màn hình thật, tải UI, burst reconnect, soak hay chiếu video 200 máy.

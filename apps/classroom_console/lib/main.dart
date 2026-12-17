@@ -1637,8 +1637,14 @@ class _ConsoleState extends State<Console> with WindowListener {
     return value is T ? value : fallback;
   }
 
-  /// Seconds without a new picture after which a computer is flagged.
-  int get staleMs => pref<int>('ui_stale_seconds', 10) * 1000;
+  /// Allow half a refresh cycle for capture and network jitter.
+  int staleMs(Map<String, dynamic> row) {
+    final interval = (row['thumbnail_interval_ms'] as num?)?.toInt() ?? 0;
+    return math.max(
+      pref<int>('ui_stale_seconds', 10) * 1000,
+      interval * 3 ~/ 2,
+    );
+  }
 
   /// What to show for a computer on its tile: name, address or both.
   String get labelMode => pref<String>('ui_label_mode', 'both');
@@ -1666,7 +1672,7 @@ class _ConsoleState extends State<Console> with WindowListener {
     if (r['monitoring'] == 'unavailable') {
       return 'Chưa có ảnh màn hình';
     }
-    if ((r['thumbnail_age_ms'] as num? ?? 0) > staleMs) {
+    if ((r['thumbnail_age_ms'] as num? ?? 0) > staleMs(r)) {
       return 'Ảnh màn hình đã cũ';
     }
     return 'Online';
@@ -1784,7 +1790,7 @@ class _ConsoleState extends State<Console> with WindowListener {
     } else if (r['monitoring'] != 'paused' &&
         r['monitoring'] != 'observing' &&
         (r['monitoring'] == 'unavailable' ||
-            (r['thumbnail_age_ms'] as num? ?? 0) > staleMs)) {
+            (r['thumbnail_age_ms'] as num? ?? 0) > staleMs(r))) {
       color = const Color(0xffdb8a22);
     } else {
       color = const Color(0xff2b9c55);

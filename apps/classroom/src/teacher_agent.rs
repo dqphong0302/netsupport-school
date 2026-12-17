@@ -213,6 +213,7 @@ fn state_json(state: &Snapshot, sent: &mut HashMap<String, u64>) -> Value {
             "media":{"state":health,"decode_fps":media.map(|m|m.decode_fps),"render_fps":media.map(|m|m.render_fps),
                 "report_age_ms":media.map(|m|m.received_at.elapsed().as_millis()),"receive_mbps":media.map(|m|m.report.receive_bitrate_bps as f64/1_000_000.0),
                 "missing_packets":media.map(|m|m.report.missing_packets)},
+            "thumbnail_interval_ms":row.thumbnail.as_ref().map(|t|t.refresh_interval.as_millis()),
             "thumbnail_age_ms":row.thumbnail.as_ref().map(|t|t.received_at.elapsed().as_millis())})
     }).collect();
     sent.retain(|id, _| state.rows.iter().any(|r| &r.instance_id == id));

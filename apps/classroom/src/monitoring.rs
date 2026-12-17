@@ -40,31 +40,84 @@ pub struct ObserveRequests {
 /// the ones the Teacher is not looking at.
 #[derive(Default)]
 pub struct ThumbnailBudget {
-    peers: std::sync::atomic::AtomicUsize,
+    cadence: Mutex<Cadence>,
+    sessions: Mutex<std::collections::HashMap<String, SocketAddr>>,
     /// Moving average of received JPEG sizes, bytes (0 = none yet).
     average_bytes: std::sync::atomic::AtomicU64,
     /// Students shown on the Teacher screen; `None` = all of them.
     visible: Mutex<Option<std::collections::HashSet<String>>>,
 }
 
-/// Students off screen refresh this rarely.
-const HIDDEN_INTERVAL: Duration = Duration::from_secs(15);
-/// Assumed thumbnail size before any has arrived (480x270 text desktop).
 const ASSUMED_BYTES: u64 = 30_000;
-/// Above this many Students, no double-sized (`HiDPI`) thumbnails.
 const HIDPI_MAX_PEERS: usize = 40;
+const STABLE: Duration = Duration::from_secs(30);
 
-struct PeerGuard<'a>(&'a ThumbnailBudget);
+#[derive(Default)]
+struct Cadence {
+    online: usize,
+    effective: usize,
+    changed: Option<Instant>,
+    next_slot: Option<Instant>,
+}
+
+impl Cadence {
+    fn update(&mut self, online: usize, now: Instant) -> usize {
+        if self.online != online {
+            self.online = online;
+            self.changed = Some(now);
+        }
+        // Back off immediately, but don't speed up during a reconnect wave.
+        if online >= self.effective
+            || self
+                .changed
+                .is_some_and(|t| now.saturating_duration_since(t) >= STABLE)
+        {
+            self.effective = online;
+        }
+        self.effective
+    }
+
+    // One reservation per due peer, never queue missed frames. Leave slack
+    // below the 50 ms average spacing of 200 visible peers at 10 s each.
+    fn reserve(&mut self, now: Instant) -> Instant {
+        let slot = self.next_slot.unwrap_or(now).max(now);
+        let spacing = if self.effective <= HIDPI_MAX_PEERS {
+            20
+        } else {
+            40
+        };
+        self.next_slot = Some(slot + Duration::from_millis(spacing));
+        slot
+    }
+}
+
+struct PeerGuard<'a> {
+    budget: &'a ThumbnailBudget,
+    id: &'a str,
+    address: SocketAddr,
+}
+impl PeerGuard<'_> {
+    fn current(&self) -> bool {
+        self.budget.sessions.lock().unwrap().get(self.id) == Some(&self.address)
+    }
+}
 impl Drop for PeerGuard<'_> {
     fn drop(&mut self) {
-        self.0.peers.fetch_sub(1, Ordering::AcqRel);
+        let mut sessions = self.budget.sessions.lock().unwrap();
+        if sessions.get(self.id) == Some(&self.address) {
+            sessions.remove(self.id);
+        }
     }
 }
 
 impl ThumbnailBudget {
-    fn join(&self) -> PeerGuard<'_> {
-        self.peers.fetch_add(1, Ordering::AcqRel);
-        PeerGuard(self)
+    fn join<'a>(&'a self, id: &'a str, address: SocketAddr) -> PeerGuard<'a> {
+        self.sessions.lock().unwrap().insert(id.to_owned(), address);
+        PeerGuard {
+            budget: self,
+            id,
+            address,
+        }
     }
     fn received(&self, bytes: usize) {
         let bytes = bytes as u64;
@@ -82,17 +135,20 @@ impl ThumbnailBudget {
     pub fn set_visible(&self, ids: Option<std::collections::HashSet<String>>) {
         *self.visible.lock().unwrap() = ids;
     }
-    fn hidpi_allowed(&self) -> bool {
-        self.peers.load(Ordering::Acquire) <= HIDPI_MAX_PEERS
-    }
-    /// Time between two thumbnails of Student `id`.
-    fn interval(&self, base: Duration, budget_kbps: u32, id: &str) -> Duration {
+    fn interval(&self, base: Duration, budget_kbps: u32, id: &str, online: usize) -> Duration {
         let average = match self.average_bytes.load(Ordering::Acquire) {
             0 => ASSUMED_BYTES,
             bytes => bytes,
         };
-        let peers = self.peers.load(Ordering::Acquire).max(1) as u64;
-        let mut interval = base;
+        let peers = online.max(1) as u64;
+        let (visible_secs, hidden_secs) = match online {
+            0..=40 => (0, 15),
+            41..=80 => (4, 15),
+            81..=120 => (6, 20),
+            121..=160 => (8, 25),
+            _ => (10, 30),
+        };
+        let mut interval = base.max(Duration::from_secs(visible_secs));
         if budget_kbps > 0 {
             // bits / (kbit/s) = ms
             let ms = peers * average * 8 / u64::from(budget_kbps);
@@ -105,7 +161,7 @@ impl ThumbnailBudget {
             .as_ref()
             .is_some_and(|ids| !ids.contains(id));
         if hidden {
-            interval = interval.max(HIDDEN_INTERVAL);
+            interval = interval.max(Duration::from_secs(hidden_secs));
         }
         interval.min(Duration::from_secs(30))
     }
@@ -262,7 +318,7 @@ const MAX_JPEG: usize = 192 * 1024;
 const LEGACY_MAX_JPEG: usize = 48 * 1024;
 // Only the dedicated snapshot socket grows; control-plane framing stays 64 KiB.
 const MAX_MONITOR_FRAME: usize = MAX_JPEG + 1024;
-const MAX_PEERS: usize = 64;
+const MAX_PEERS: usize = control_transport::room::ROOM_CAPACITY;
 
 pub struct Worker {
     stop: Arc<AtomicBool>,
@@ -470,7 +526,15 @@ pub fn teacher(
     roster: Arc<Mutex<RoomRoster>>,
     jobs: ObserveJobs,
 ) -> Result<Worker> {
-    let listener = TcpListener::bind(address)?;
+    teacher_listener(TcpListener::bind(address)?, settings, roster, jobs)
+}
+fn teacher_listener(
+    listener: TcpListener,
+    settings: MonitoringConfig,
+    roster: Arc<Mutex<RoomRoster>>,
+    jobs: ObserveJobs,
+) -> Result<Worker> {
+    let address = listener.local_addr()?;
     listener.set_nonblocking(true)?;
     let stop = Arc::new(AtomicBool::new(false));
     let canceled = Arc::clone(&stop);
@@ -549,19 +613,24 @@ fn serve(
         .monitoring_client(&hello.instance_id, peer)
         .context("monitoring peer has no active room registration")?;
     info!(client_id,%peer,"teacher monitoring Student connected");
-    let _peer = jobs.thumbnails.join();
+    let session = jobs
+        .thumbnails
+        .join(&hello.instance_id, socket.peer_addr()?);
+    let mut previous_request: Option<Instant> = None;
+    let mut reserved = None;
     while !stop.load(Ordering::Acquire) {
         // The performance mode can change while this connection lives.
         let live = jobs.monitoring_override();
         let settings = live.as_ref().unwrap_or(settings);
-        if roster
-            .lock()
-            .unwrap()
-            .monitoring_client(&hello.instance_id, peer)
-            != Some(client_id)
-        {
-            break;
-        }
+        let online = {
+            let room = roster.lock().unwrap();
+            if room.monitoring_client(&hello.instance_id, peer) != Some(client_id)
+                || !session.current()
+            {
+                break;
+            }
+            room.online_count()
+        };
         if let Some(queued_at) = take_observe_request(jobs, &hello.instance_id) {
             let handshake =
                 send_observe_start(socket, jobs, &hello.instance_id, client_id, queued_at)?;
@@ -574,6 +643,35 @@ fn serve(
                 handshake,
             )?;
         }
+        let now = Instant::now();
+        let budget = &jobs.thumbnails;
+        let count = budget.cadence.lock().unwrap().update(online, now);
+        let interval = budget.interval(
+            Duration::from_millis(u64::from(settings.interval_ms)),
+            settings.budget_kbps,
+            &hello.instance_id,
+            count,
+        );
+        let due = previous_request.map_or(now, |t| t + interval);
+        if due > now {
+            reserved = None;
+            jobs.wait(
+                stop,
+                &hello.instance_id,
+                (due - now).min(Duration::from_secs(1)),
+            );
+            continue;
+        }
+        let slot = *reserved.get_or_insert_with(|| budget.cadence.lock().unwrap().reserve(now));
+        if slot > now {
+            jobs.wait(
+                stop,
+                &hello.instance_id,
+                (slot - now).min(Duration::from_secs(1)),
+            );
+            continue;
+        }
+        reserved = None;
         let tier = jobs.thumbnail_width.load(Ordering::Acquire);
         let width = match tier {
             0 => settings.width,
@@ -581,7 +679,7 @@ fn serve(
         };
         // Negotiate sharper snapshots without sending unsupported requests to
         // legacy Students. Logical UI tiers remain 240/360/480.
-        let width = if settings.hidpi && jobs.thumbnails.hidpi_allowed() && hello.max_width >= 960 {
+        let width = if settings.hidpi && count <= HIDPI_MAX_PEERS && hello.max_width >= 960 {
             (width * 2).min(960)
         } else {
             width.min(settings.width)
@@ -592,6 +690,7 @@ fn serve(
             width * 9 / 16
         };
         let request_at = Instant::now();
+        previous_request = Some(request_at);
         send(
             socket,
             Payload::ThumbnailRequest(ThumbnailRequest {
@@ -638,7 +737,7 @@ fn serve(
         );
         let started = Instant::now();
         let thumbnail = if frame.state == "ready" {
-            Some(decode(&frame)?)
+            Some(decode(&frame, interval)?)
         } else {
             anyhow::ensure!(frame.jpeg.is_empty(), "inactive thumbnail contains pixels");
             None
@@ -657,20 +756,10 @@ fn serve(
         info!(client_id,sequence=frame.sequence,width=frame.width,height=frame.height,bytes=frame.jpeg.len(),
             state=%frame.state,decode_ms,round_trip_ms=request_at.elapsed().as_secs_f64()*1000.0,
             "teacher thumbnail received");
-        let interval = jobs.thumbnails.interval(
-            Duration::from_millis(u64::from(settings.interval_ms)),
-            settings.budget_kbps,
-            &hello.instance_id,
-        );
-        jobs.wait(
-            stop,
-            &hello.instance_id,
-            interval.saturating_sub(request_at.elapsed()),
-        );
     }
     Ok(())
 }
-fn decode(frame: &ThumbnailFrame) -> Result<RoomThumbnail> {
+fn decode(frame: &ThumbnailFrame, refresh_interval: Duration) -> Result<RoomThumbnail> {
     anyhow::ensure!(
         frame.width > 0 && frame.width <= 960 && frame.height > 0 && frame.height <= 540,
         "thumbnail dimensions exceed budget"
@@ -700,6 +789,7 @@ fn decode(frame: &ThumbnailFrame) -> Result<RoomThumbnail> {
         height: usize::from(header.height),
         pixels,
         received_at: Instant::now(),
+        refresh_interval,
         sequence: frame.sequence,
     })
 }
@@ -776,6 +866,12 @@ fn capture_requests(
     let mut previous: Option<VideoFrame> = None;
     let mut thumbnail_due = Instant::now();
     while !stop.load(Ordering::Acquire) {
+        // A hidden tile can be idle for 30 s plus a staggered request slot.
+        // Only extend the idle wait, never the timeout for a partial frame.
+        anyhow::ensure!(
+            readable_within(socket, Duration::from_secs(45))?,
+            "monitoring Teacher idle"
+        );
         let message = read(socket)?;
         if let Payload::Observe(command) = message {
             let requested_at = Instant::now();
@@ -1197,6 +1293,16 @@ mod tests {
     }
     #[test]
     fn observe_command_interrupts_pending_student_snapshot_interval() {
+        exercise_student(Duration::ZERO);
+    }
+
+    #[test]
+    #[ignore = "waits out a full hidden thumbnail interval"]
+    fn hidden_student_survives_thirty_seconds_idle() {
+        exercise_student(Duration::from_secs(31));
+    }
+
+    fn exercise_student(idle: Duration) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (mut student, _) = listener.accept().unwrap();
@@ -1224,6 +1330,7 @@ mod tests {
                 quality: 65,
             })
         };
+        thread::sleep(idle);
         send(&mut peer, request()).unwrap();
         assert!(matches!(
             read(&mut peer).unwrap(),
@@ -1371,14 +1478,14 @@ mod tests {
             capture_latency: Duration::ZERO,
         };
         let mut frame = encode(&pixels, 65, 1, (480, 270)).unwrap();
-        let decoded = decode(&frame).unwrap();
+        let decoded = decode(&frame, Duration::from_secs(2)).unwrap();
         assert_eq!((decoded.width, decoded.height), (64, 32));
         assert!(decoded.pixels[0] >> 16 > 220);
         assert!(decoded.pixels[0] & 255 < 20);
         frame.width = 480;
-        assert!(decode(&frame).is_err());
+        assert!(decode(&frame, Duration::from_secs(2)).is_err());
         frame.width = 481;
-        assert!(decode(&frame).is_err());
+        assert!(decode(&frame, Duration::from_secs(2)).is_err());
     }
 }
 
@@ -1389,25 +1496,195 @@ mod budget_tests {
     #[test]
     fn interval_stretches_with_class_size_and_slows_hidden_students() {
         let budget = ThumbnailBudget::default();
-        let guards: Vec<_> = (0..150).map(|_| budget.join()).collect();
         budget.received(29_000);
-        let base = Duration::from_secs(2);
-        // 150 x 29 KB x 8 / 10 000 kbps = 3.48 s
-        assert_eq!(
-            budget.interval(base, 10_000, "a"),
-            Duration::from_millis(3480)
-        );
-        assert_eq!(budget.interval(base, 0, "a"), base);
-        assert!(!budget.hidpi_allowed());
         budget.set_visible(Some(["a".to_owned()].into_iter().collect()));
-        assert_eq!(budget.interval(base, 10_000, "b"), HIDDEN_INTERVAL);
+        let base = Duration::from_secs(2);
+        for (first, last, visible, hidden) in [
+            (1, 40, 2, 15),
+            (41, 80, 4, 15),
+            (81, 120, 6, 20),
+            (121, 160, 8, 25),
+            (161, 200, 10, 30),
+            (201, 256, 10, 30),
+        ] {
+            for count in first..=last {
+                assert_eq!(
+                    budget.interval(base, 0, "a", count),
+                    Duration::from_secs(visible)
+                );
+                assert_eq!(
+                    budget.interval(base, 10_000, "b", count),
+                    Duration::from_secs(hidden)
+                );
+            }
+        }
         assert_eq!(
-            budget.interval(base, 10_000, "a"),
-            Duration::from_millis(3480)
+            budget.interval(Duration::from_secs(9), 0, "a", 81),
+            Duration::from_secs(9)
         );
-        drop(guards);
-        let _one = budget.join();
-        assert_eq!(budget.interval(base, 10_000, "a"), base);
-        assert!(budget.hidpi_allowed());
+        assert_eq!(
+            budget.interval(base, 2000, "a", 200),
+            Duration::from_millis(23200)
+        );
+        assert_eq!(budget.interval(base, 1, "a", 200), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn reconnects_and_staggered_requests() {
+        let mut cadence = Cadence::default();
+        let now = Instant::now();
+        assert_eq!(cadence.update(200, now), 200);
+        for i in 0..200 {
+            assert_eq!(cadence.reserve(now), now + Duration::from_millis(i * 40));
+        }
+        assert_eq!(cadence.update(40, now), 200);
+        assert_eq!(cadence.update(39, now + STABLE), 200);
+        assert_eq!(cadence.update(39, now + STABLE * 2), 39);
+        assert_eq!(cadence.reserve(now + STABLE * 2), now + STABLE * 2);
+        let budget = ThumbnailBudget::default();
+        let old = budget.join("id", "127.0.0.1:1".parse().unwrap());
+        let new = budget.join("id", "127.0.0.1:2".parse().unwrap());
+        assert!(!old.current());
+        drop(old);
+        assert!(new.current());
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "opens 400 loopback connections and needs a high file descriptor limit"]
+    async fn two_hundred_live_students() {
+        use control_transport::{register_student_for_presentation, StudentRegistration};
+        use std::net::Ipv4Addr;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let SocketAddr::V4(address) = listener.local_addr().unwrap() else {
+            unreachable!()
+        };
+        let (_tx, rx) = tokio::sync::watch::channel(None);
+        let roster = Arc::new(Mutex::new(RoomRoster::default()));
+        let control = tokio::spawn(control_transport::room::run_listener(
+            listener,
+            rx,
+            roster.clone(),
+        ));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let monitor = listener.local_addr().unwrap();
+        let jobs = Arc::new(ObserveRequests::default());
+        let _teacher = teacher_listener(
+            listener,
+            MonitoringConfig::default(),
+            roster.clone(),
+            jobs.clone(),
+        )
+        .unwrap();
+        let mut sessions = Vec::new();
+        let mut sockets = Vec::new();
+        for index in 1..=200 {
+            let id = format!("student-{index}");
+            let (session, _, _) = register_student_for_presentation(
+                address,
+                StudentRegistration {
+                    multicast: false,
+                    hostname: id.clone(),
+                    instance_id: id.clone(),
+                    selected_local_ip: Ipv4Addr::LOCALHOST,
+                    media_udp_port: 47000 + index,
+                    feedback_udp_port: 48000 + index,
+                    pointer_overlay: false,
+                },
+            )
+            .await
+            .unwrap_or_else(|e| panic!("registration {index}: {e}"));
+            sessions.push(session);
+            let mut stream = TcpStream::connect(monitor).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(15)))
+                .unwrap();
+            send(
+                &mut stream,
+                Payload::ThumbnailHello(ThumbnailHello {
+                    instance_id: id,
+                    max_width: 960,
+                }),
+            )
+            .unwrap();
+            sockets.push(stream);
+            if matches!(index, 63 | 64 | 65 | 128 | 129 | 200) {
+                eprintln!("registered {index}");
+            }
+        }
+        let sessions = Arc::new(sessions);
+        let clients = sessions.clone();
+        let heartbeat = tokio::spawn(async move {
+            loop {
+                for client in clients.iter() {
+                    client.probe_rtt().unwrap();
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+        exchange_two_rounds(&mut sockets);
+        assert!(sessions
+            .iter()
+            .all(control_transport::StudentControl::is_connected));
+        heartbeat.abort();
+        for _ in 0..100 {
+            if roster
+                .lock()
+                .unwrap()
+                .snapshot()
+                .iter()
+                .filter(|s| s.online && s.thumbnail.as_ref().is_some_and(|t| t.sequence == 2))
+                .count()
+                == 200
+            {
+                control.abort();
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("missing monitoring replies");
+    }
+
+    fn exchange_two_rounds(sockets: &mut [TcpStream]) {
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 65)
+            .encode(
+                &vec![125; 480 * 270 * 3],
+                480,
+                270,
+                jpeg_encoder::ColorType::Rgb,
+            )
+            .unwrap();
+        let mut first_round = Vec::new();
+        let mut gaps = Vec::new();
+        for sequence in 1..=2 {
+            for (i, stream) in sockets.iter_mut().enumerate() {
+                let msg = read(stream).unwrap_or_else(|e| panic!("thumbnail {}: {e}", i + 1));
+                let Payload::ThumbnailRequest(request) = msg else {
+                    panic!("unexpected command")
+                };
+                if sequence == 1 {
+                    first_round.push(Instant::now());
+                } else {
+                    assert!(request.width <= 480);
+                    gaps.push(first_round[i].elapsed());
+                }
+                send(
+                    stream,
+                    Payload::ThumbnailFrame(ThumbnailFrame {
+                        width: 480,
+                        height: 270,
+                        state: "ready".into(),
+                        sequence,
+                        jpeg: jpeg.clone(),
+                    }),
+                )
+                .unwrap();
+            }
+        }
+        gaps.sort_unstable();
+        eprintln!(
+            "200 Student JPEG intervals: median {:?}, p95 {:?}",
+            gaps[100], gaps[189]
+        );
+        assert!((Duration::from_secs(9)..Duration::from_secs(15)).contains(&gaps[100]));
     }
 }

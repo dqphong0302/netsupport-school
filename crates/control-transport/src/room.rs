@@ -187,6 +187,7 @@ pub struct RoomThumbnail {
     pub height: usize,
     pub pixels: Vec<u32>,
     pub received_at: std::time::Instant,
+    pub refresh_interval: Duration,
     pub sequence: u64,
 }
 
@@ -198,7 +199,16 @@ pub struct RoomRoster {
     cursor_status: Option<protocol::ObserveMessage>,
     cursor_changed: Arc<tokio::sync::Notify>,
 }
+/// One control connection and one monitoring connection per Student.
+pub const ROOM_CAPACITY: usize = 256;
+
 impl RoomRoster {
+    /// Registration replaces an existing row with the same instance ID.
+    #[must_use]
+    pub fn online_count(&self) -> usize {
+        self.students.iter().filter(|row| row.online).count()
+    }
+
     pub fn update_media(&mut self, client_id: u64, report: protocol::ReceiverReport) {
         if let Some(row) = self
             .students
@@ -258,7 +268,7 @@ impl RoomRoster {
             *row = student;
             row.thumbnail = thumbnail;
         } else {
-            if self.students.len() == 256 {
+            if self.students.len() == ROOM_CAPACITY {
                 let Some(index) = self.students.iter().position(|row| !row.online) else {
                     return Err(ControlError::ControlClosed);
                 };
@@ -355,7 +365,7 @@ async fn run_listener_inner(
     authorized: Option<(Ipv4Addr, String)>,
 ) -> Result<(), ControlError> {
     info!(address=%listener.local_addr()?, "teacher room control ready");
-    let permits = Arc::new(tokio::sync::Semaphore::new(128));
+    let permits = Arc::new(tokio::sync::Semaphore::new(ROOM_CAPACITY));
     let mut peers = JoinSet::new();
     let mut next_id = 1_u64;
     loop {
