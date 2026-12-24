@@ -1505,12 +1505,7 @@ pub(super) fn run(
                     | "tool_policy"
                     | "tool_vscode_policy"
                     | "tool_app_policy"
-                    | "tool_copilot_policy"
-                    | "tool_audio_policy"
-                    | "tool_print_policy"
-                    | "tool_optical_policy"
-                    | "tool_tech_inventory"
-                    | "tool_multi_cmd" => {
+                    | "tool_copilot_policy" => {
                         if command.action == "tool_update"
                             && (session.is_some() || observe.is_some())
                         {
@@ -1612,16 +1607,6 @@ pub(super) fn run(
                                 "app_policy"
                             } else if command.action == "tool_copilot_policy" {
                                 "copilot_policy"
-                            } else if command.action == "tool_audio_policy" {
-                                "audio_policy"
-                            } else if command.action == "tool_print_policy" {
-                                "print_policy"
-                            } else if command.action == "tool_optical_policy" {
-                                "optical_policy"
-                            } else if command.action == "tool_tech_inventory" {
-                                "tech_inventory"
-                            } else if command.action == "tool_multi_cmd" {
-                                "multi_cmd"
                             } else if command.action == "tool_chat" {
                                 "chat"
                             } else if command.action == "tool_register" {

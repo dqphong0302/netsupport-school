@@ -296,7 +296,6 @@ pub struct StudentDesktop {
     connection_status: super::student_connection_ui::ConnectionStatus,
     pub connection_preference: Option<std::sync::Arc<super::classroom_tools::Inbox>>,
     pub tools: Option<super::student_tools_ui::StudentToolsUi>,
-    toolbar: super::student_toolbar::StudentToolbar,
     host: minifb::Window,
     tray: Option<DesktopTray>,
     /// Whether the Teacher control connection is up.
@@ -332,7 +331,6 @@ impl StudentDesktop {
         Ok(Self {
             badge: super::monitoring_badge::Badge::default(),
             tools: None,
-            toolbar: super::student_toolbar::StudentToolbar::default(),
             connection_status: super::student_connection_ui::ConnectionStatus::default(),
             connection_preference: None,
             host,
@@ -355,17 +353,6 @@ impl StudentDesktop {
         self.connection_status.pump(enabled, status, presenting);
         if let Some(tools) = self.tools.as_mut() {
             tools.pump();
-        }
-        if let Some(inbox) = &self.connection_preference {
-            let hidden = presenting || inbox.lock_state().1.is_some();
-            if let Some(action) = self.toolbar.pump(&inbox.toolbar(), hidden) {
-                if let Some(tools) = self.tools.as_mut() {
-                    tools.compose(match action {
-                        super::student_toolbar::Action::Help => "help",
-                        super::student_toolbar::Action::Chat => "chat",
-                    });
-                }
-            }
         }
         if !presenting {
             self.host.update();

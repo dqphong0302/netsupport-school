@@ -826,41 +826,11 @@ extension _ConsoleShell on _ConsoleState {
         ],
       ),
       ToolButton(
-        id: 'lesson',
-        icon: ShellAssets.toolbar('tb_journal'),
-        label: 'Bài\nhọc',
-        tooltip: 'Thông tin bài học hiện trên thanh công cụ của học viên',
-        active: currentLesson(agent) != null,
-        onPressed: agent.connected
-            ? () => showLessonDialog(context, agent)
-            : null,
-      ),
-      ToolButton(
         id: 'random',
         icon: ShellAssets.toolbar('tb_random_student'),
         label: 'Chọn\nngẫu nhiên',
         tooltip: 'Chọn ngẫu nhiên một học viên đang online',
         onPressed: s.online > 0 ? pickRandomStudent : null,
-      ),
-      ToolButton(
-        id: 'reward',
-        icon: 'assets/brand/sizes/32/reward_star.png',
-        label: 'Thưởng',
-        tooltip: 'Thưởng sao cho máy đang chọn',
-        entries: [
-          ToolEntry(
-            'Thưởng 1 sao',
-            onPressed: selected.isEmpty ? null : () => reward({'delta': 1}),
-          ),
-          ToolEntry(
-            'Bớt 1 sao',
-            onPressed: selected.isEmpty ? null : () => reward({'delta': -1}),
-          ),
-          ToolEntry(
-            'Xoá sao của máy đã chọn',
-            onPressed: selected.isEmpty ? null : () => reward({'clear': true}),
-          ),
-        ],
       ),
       ToolButton(
         id: 'scan',
@@ -930,41 +900,8 @@ extension _ConsoleShell on _ConsoleState {
     return [
       ShellMenu('Lớp học', [
         ToolEntry(
-          currentLesson(agent) == null ? 'Bắt đầu bài học…' : 'Sửa bài học…',
-          icon: ShellAssets.toolbar('tb_journal'),
-          onPressed: agent.connected
-              ? () => showLessonDialog(context, agent)
-              : null,
-        ),
-        ToolEntry(
-          'Trình hướng dẫn buổi học…',
-          onPressed: agent.connected
-              ? () => showDialog<void>(
-                    context: context,
-                    builder: (_) => ClassWizardDialog(
-                      onStart: (plan) => agent.request(
-                        'lesson_set',
-                        input: {
-                          'lesson': {
-                            'title': plan.title,
-                            'teacher': plan.teacherName,
-                            'objectives': plan.steps.map((e) => e.title).join(', '),
-                          },
-                        },
-                      ),
-                    ),
-                  )
-              : null,
-        ),
-        ToolEntry(
           'Quản lý phòng máy (200 máy)…',
           onPressed: () => showRoomManagementDialog(context, agent.students),
-        ),
-        ToolEntry(
-          'Kết thúc bài học',
-          onPressed: currentLesson(agent) == null
-              ? null
-              : () => agent.request('lesson_set', input: {'lesson': null}),
         ),
         const ToolEntry.divider(),
         ...showEntries(s),
@@ -1227,7 +1164,6 @@ extension _ConsoleShell on _ConsoleState {
       avatar: online ? 'student_online' : 'student_offline',
       badges: [
         if (helpRequests(agent).any((h) => h.$1 == id)) 'badge_help',
-        if ((rewardStars(agent)[id] ?? 0) > 0) 'badge_reward',
         if (blankedIds.contains(id))
           'badge_blank'
         else if (lockedIds.contains(id))
@@ -1239,7 +1175,6 @@ extension _ConsoleShell on _ConsoleState {
       ],
       details: [
         registeredNames(agent)[id] ?? '',
-        '${rewardStars(agent)[id] ?? ''}',
         '${r['ip']}',
         online ? 'Online' : 'Offline',
         liveText(live),
@@ -1302,23 +1237,6 @@ extension _ConsoleShell on _ConsoleState {
             );
     } else if (mode == ShellMode.device) {
       content = HardwareControlWindow(agent: agent);
-    } else if (mode == ShellMode.print) {
-      content = PrintModePane(
-        agent: agent,
-        studentIds: toolRecipients,
-        audience: audienceText,
-      );
-    } else if (mode == ShellMode.audio) {
-      content = AudioModePane(
-        agent: agent,
-        studentIds: toolRecipients,
-        audience: audienceText,
-      );
-    } else if (mode == ShellMode.tech) {
-      content = TechConsoleModePane(
-        agent: agent,
-        rows: s.rows,
-      );
     } else if (mode == ShellMode.normal) {
       final icons = StudentIconView(
         rows: s.rows,
@@ -1334,7 +1252,6 @@ extension _ConsoleShell on _ConsoleState {
         thumbnail: (r) => agent.images[r['id']] == null ? null : image(r),
         detailHeaders: const [
           'Tên đăng ký',
-          'Sao',
           'Địa chỉ IP',
           'Trạng thái',
           'Đang dùng',
@@ -1821,9 +1738,6 @@ extension _ConsoleShell on _ConsoleState {
       ),
     );
   }
-
-  Future<void> reward(Map<String, dynamic> input) =>
-      agent.request('reward', selected: selected.toList(), input: input);
 
   Future<void> sendPreset(String text) async {
     final ids = toolRecipients;

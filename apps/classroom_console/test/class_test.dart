@@ -270,62 +270,8 @@ void main() {
     await settleTimers(tester);
   });
 
-  testWidgets('lesson: start from the dialog, show the bar, end it', (
-    tester,
-  ) async {
+  testWidgets('random Student and preset messages', (tester) async {
     final agent = await pump(tester);
-    await openTool(tester, 'lesson');
-    await tester.enterText(
-      find.byKey(const ValueKey('lesson-title')),
-      'Mạng máy tính',
-    );
-    await tester.enterText(find.byKey(const ValueKey('lesson-minutes')), '30');
-    await tester.tap(find.text('Lưu'));
-    await tester.pumpAndSettle();
-    expect(agent.requests.last.$1, 'lesson_set');
-    expect(agent.requests.last.$3?['lesson']['title'], 'Mạng máy tính');
-    expect(agent.requests.last.$3?['lesson']['minutes'], 30);
-    (agent.state['tools'] as Map)['lesson'] = {
-      'title': 'Mạng máy tính',
-      'teacher': 'Cô Lan',
-      'objectives': '',
-      'ends_ms': DateTime.now().millisecondsSinceEpoch + 30 * 60000,
-    };
-    agent.notifyListeners();
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('lesson-bar')), findsOneWidget);
-    expect(find.text('Còn 30 phút'), findsOneWidget);
-    await tester.tap(find.text('Kết thúc'));
-    await tester.pumpAndSettle();
-    expect(agent.requests.last.$1, 'lesson_set');
-    expect(agent.requests.last.$3?['lesson'], isNull);
-    await settleTimers(tester);
-  });
-
-  testWidgets('reward, random Student and preset messages', (tester) async {
-    final agent = await pump(
-      tester,
-      tools: {
-        'rewards': {'1': 2},
-      },
-    );
-    expect(
-      find.byWidgetPredicate(
-        (w) =>
-            w is Image &&
-            w.image is AssetImage &&
-            (w.image as AssetImage).assetName.endsWith('badge_reward.png'),
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Máy 3'));
-    await tester.pumpAndSettle();
-    await openTool(tester, 'reward');
-    await tapMenuItem(tester, 'Thưởng 1 sao');
-    expect(agent.requests.last.$1, 'reward');
-    expect(agent.requests.last.$2, ['2']);
-    expect(agent.requests.last.$3?['delta'], 1);
-
     final state = tester.state(find.byType(Console)) as dynamic;
     state.random = math.Random(1);
     await openTool(tester, 'random');

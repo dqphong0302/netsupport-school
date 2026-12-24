@@ -53,7 +53,6 @@ mod launch;
 mod power;
 pub(crate) mod recording;
 pub(crate) mod screenshot;
-mod suite_jobs;
 mod vscode_jobs;
 fn packet(action: &str) -> ToolPacket {
     ToolPacket {
@@ -992,18 +991,6 @@ impl Hub {
             anyhow::ensure!(args.chars().count() <= 1500, "Arguments are too long");
             p.text = json!({"path":path,"args":args}).to_string();
             p.name = launch::display_name(path);
-            None
-        } else if matches!(
-            action,
-            "audio_policy"
-                | "print_policy"
-                | "optical_policy"
-                | "tech_inventory"
-                | "multi_cmd"
-        ) {
-            p.text = input.to_string();
-            p.name = action.into();
-            p.allow_reply = false;
             None
         } else {
             input["text"]
@@ -2709,11 +2696,6 @@ pub fn student(
                             }
                             "launch" | "website" => launch::run(p, Arc::clone(&inbox)),
                             "power" => power::run(p, Arc::clone(&inbox)),
-                            "audio_policy"
-                            | "print_policy"
-                            | "optical_policy"
-                            | "tech_inventory"
-                            | "multi_cmd" => suite_jobs::run(p, Arc::clone(&inbox)),
                             "policy" => {
                                 let (guard, inbox) = (Arc::clone(&guard), Arc::clone(&inbox));
                                 thread::spawn(move || {

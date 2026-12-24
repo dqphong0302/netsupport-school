@@ -36,11 +36,10 @@ import 'app_access.dart';
 import 'remote_terminal.dart';
 import 'app_dialog.dart';
 import 'teacher_ribbon.dart';
-import 'class/classroom_workflow.dart';
 import 'class/communication.dart';
 import 'class/groups.dart';
 import 'class/layout_view.dart';
-import 'class/lesson.dart';
+import 'class/presets.dart';
 import 'class/rooms.dart';
 import 'class/scan.dart';
 import 'class/suite_panes.dart';
@@ -1465,10 +1464,6 @@ class _ConsoleState extends State<Console> with WindowListener {
                   ],
                 ),
               Expanded(child: shellBody(shell)),
-              LessonBar(
-                agent: agent,
-                onEdit: () => showLessonDialog(context, agent),
-              ),
               shellStatus(shell, sourceName),
             ],
           ),

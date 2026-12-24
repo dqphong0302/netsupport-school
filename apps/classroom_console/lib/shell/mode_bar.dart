@@ -9,10 +9,7 @@ enum ShellMode {
   monitor('mode_monitor', 'Giám sát màn hình'),
   web('mode_web', 'Truy cập Internet'),
   application('mode_application', 'Kiểm soát ứng dụng'),
-  device('mode_device', 'Thiết bị'),
-  print('mode_print', 'Quản lý in'),
-  audio('mode_audio', 'Âm thanh'),
-  tech('mode_typing', 'Kỹ thuật & Giám sát');
+  device('mode_device', 'Thiết bị');
 
   const ShellMode(this.icon, this.label);
   final String icon;
