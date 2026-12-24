@@ -1,0 +1,22 @@
+Classroom — Third-Party & Artwork Notice
+========================================
+
+License status
+--------------
+Proposed open-source license: Apache License 2.0 (pending written confirmation
+from all major repository contributors; see docs/44_COMPLETION_PLAN.md).
+
+Artwork provenance
+------------------
+All icons, tray indicators, lock-screen illustrations, and waiting-screen
+artworks under `design/`, `apps/classroom/assets/`, `apps/classroom_console/assets/`,
+and `packaging/` were generated specifically for the Classroom project using
+AI image-generation tools and post-processed into original vector/raster assets.
+No copyrighted artwork, trademarks, or UI resources from NetSupport School or
+other proprietary products are included.
+
+Third-party libraries
+---------------------
+Classroom builds on open-source Rust crates (Cargo.lock) and Flutter/Dart
+packages (apps/classroom_console/pubspec.lock), each governed by its own
+license (MIT / Apache-2.0 / BSD-3-Clause).

@@ -123,9 +123,24 @@ pub(super) fn run(p: ToolPacket, inbox: Arc<Inbox>) {
     match op {
         Op::Lock => {
             let message = request["message"].as_str().unwrap_or("").trim().to_owned();
+            let image_png = request["image_b64"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 6 * 1024 * 1024)
+                .and_then(|s| {
+                    use base64::Engine as _;
+                    base64::engine::general_purpose::STANDARD.decode(s).ok()
+                })
+                .or_else(|| {
+                    request["image_path"]
+                        .as_str()
+                        .filter(|p| !p.is_empty())
+                        .and_then(|p| std::fs::read(p).ok())
+                        .filter(|b| b.len() <= 4 * 1024 * 1024)
+                });
             inbox.set_lock(Some(LockView {
                 message,
                 blank: false,
+                image_png,
             }));
             info!(job_id=%p.id,"Student screen locked by Teacher");
             inbox.event(&p.id, "complete", "", 0);
@@ -134,6 +149,7 @@ pub(super) fn run(p: ToolPacket, inbox: Arc<Inbox>) {
             inbox.set_lock(Some(LockView {
                 message: String::new(),
                 blank: true,
+                image_png: None,
             }));
             info!(job_id=%p.id,"Student screen blanked by Teacher");
             inbox.event(&p.id, "complete", "", 0);

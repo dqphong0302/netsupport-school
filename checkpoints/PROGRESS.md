@@ -5915,3 +5915,17 @@ DPI, MSVC resource build. No paired release build, no deployment.
 Remaining in M0: licence decision (LICENSE, NOTICE, CONTRIBUTING, SECURITY),
 personal data in docs before publishing, custom lock picture, waiting picture
 before the first presentation frame.
+
+## 2026-12-24 — M0 part 2: waiting picture, custom lock picture, OSS docs
+
+- Embedded `screen_show_waiting.png` in `desktop_art::waiting_frame()` and
+  rendered it immediately when the Student presentation window opens before the
+  first decoded H.264 keyframe arrives.
+- Added custom lock picture support (`desktop_art::lock_background_custom`,
+  `LockView.image_png`, `image_b64`/`image_path` in `power::Op::Lock`, and
+  `CLASSROOM_LOCK_IMAGE` env fallback), falling back cleanly to the built-in
+  padlock on invalid input.
+- Added `CONTRIBUTING.md`, `SECURITY.md`, and `NOTICE` (recording AI-generated
+  artwork provenance and proposed Apache-2.0 license pending co-author sign-off).
+- Verified: `cargo test -p classroom-app --bin Classroom -- desktop_art student_lock`
+  (6/6 pass) and `cargo check --workspace --target x86_64-pc-windows-gnu` pass.

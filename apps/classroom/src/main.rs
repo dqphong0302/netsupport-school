@@ -2577,6 +2577,14 @@ fn run_student_media_loop(
         )?;
         #[cfg(windows)]
         renderer.set_preserve_aspect(presentation.preserve_aspect);
+        if let Ok(waiting) = desktop_art::waiting_frame() {
+            let _ = renderer.render(media_core::DecodedFrameRef {
+                format: waiting.format,
+                bytes: &waiting.bytes,
+                width: waiting.width,
+                height: waiting.height,
+            });
+        }
         info!(
             fullscreen = true,
             topmost = true,

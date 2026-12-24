@@ -1985,6 +1985,8 @@ pub struct LockView {
     pub message: String,
     /// Blank screen: solid black, no text.
     pub blank: bool,
+    /// Optional custom PNG lock screen image (max 4 MiB).
+    pub image_png: Option<Vec<u8>>,
 }
 
 #[derive(Default)]

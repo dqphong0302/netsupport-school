@@ -220,6 +220,9 @@ impl LockScreen {
     }
     pub fn set_view(&mut self, epoch: u64, view: &LockView) {
         self.epoch = epoch;
+        if self.view.image_png != view.image_png {
+            self.background.clear();
+        }
         view.clone_into(&mut self.view);
         self.last_draw = Instant::now() - REDRAW;
     }
@@ -237,7 +240,7 @@ impl LockScreen {
         self.canvas.set_density(self.window.backing_scale());
         if !self.view.blank && self.background.len() != self.canvas.pixels.len() {
             let (w, h) = (self.canvas.pixel_width(), self.canvas.pixel_height());
-            match super::desktop_art::lock_background(w, h) {
+            match super::desktop_art::lock_background_custom(w, h, self.view.image_png.as_deref()) {
                 Ok(picture) => self.background = picture,
                 Err(error) => tracing::warn!(%error, "Lock picture unavailable"),
             }
@@ -417,6 +420,7 @@ mod tests {
 "
             .repeat(12),
             blank,
+            image_png: None,
         };
         paint(&mut canvas, &background, &view);
         canvas.pixels

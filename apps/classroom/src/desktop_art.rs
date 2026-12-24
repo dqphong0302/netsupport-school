@@ -69,6 +69,7 @@ const TEACHER: [&[u8]; 2] = [
     include_bytes!("../../../packaging/macos/png/32/app_teacher.png"),
 ];
 const LOCKED: &[u8] = include_bytes!("../assets/student/screens/screen_locked.png");
+const WAITING: &[u8] = include_bytes!("../assets/student/screens/screen_show_waiting.png");
 
 /// Straight-alpha RGBA picture.
 pub struct Picture {
@@ -126,8 +127,52 @@ pub fn student_tray(state: TrayState, pixels: u32) -> Result<Picture> {
 /// narrower desktop crops the sides; on a wider one (two monitors) the picture
 /// continues mirrored while fading into plain dark blue.
 pub fn lock_background(width: usize, height: usize) -> Result<Vec<u32>> {
+    lock_background_custom(width, height, None)
+}
+
+/// Like [`lock_background`], but uses `custom_png` (or the PNG file at
+/// `CLASSROOM_LOCK_IMAGE`) when valid, falling back to the built-in padlock.
+pub fn lock_background_custom(
+    width: usize,
+    height: usize,
+    custom_png: Option<&[u8]>,
+) -> Result<Vec<u32>> {
+    if let Some(bytes) = custom_png {
+        if let Ok(art) = decode(bytes) {
+            if art.width >= 32 && art.height >= 32 {
+                return Ok(fit_height(&art, width, height));
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("CLASSROOM_LOCK_IMAGE") {
+        if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(art) = decode(&bytes) {
+                if art.width >= 32 && art.height >= 32 {
+                    return Ok(fit_height(&art, width, height));
+                }
+            }
+        }
+    }
     let art = decode(LOCKED)?;
     Ok(fit_height(&art, width, height))
+}
+
+/// Waiting picture shown in the Student presentation window before the first
+/// decoded H.264 keyframe arrives.
+pub fn waiting_frame() -> Result<media_core::DecodedFrame> {
+    let art = decode(WAITING)?;
+    let mut bgra = Vec::with_capacity(art.rgba.len());
+    for px in art.rgba.chunks_exact(4) {
+        bgra.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+    }
+    Ok(media_core::DecodedFrame {
+        media_timestamp: None,
+        timing: None,
+        format: media_core::DecodedPixelFormat::Bgra,
+        bytes: bgra,
+        width: art.width,
+        height: art.height,
+    })
 }
 
 /// Colour far outside the picture, and the distance in picture pixels over
@@ -255,5 +300,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn waiting_picture_decodes_to_valid_bgra_frame() {
+        let frame = waiting_frame().unwrap();
+        assert_eq!(frame.format, media_core::DecodedPixelFormat::Bgra);
+        assert!(frame.width >= 640 && frame.height >= 360);
+        assert_eq!(frame.bytes.len(), (frame.width * frame.height * 4) as usize);
+        media_core::DecodedFrameRef {
+            format: frame.format,
+            bytes: &frame.bytes,
+            width: frame.width,
+            height: frame.height,
+        }
+        .validate()
+        .unwrap();
+    }
+
+    #[test]
+    fn custom_lock_picture_falls_back_on_invalid_bytes() {
+        let fallback = lock_background_custom(640, 360, Some(b"not a png")).unwrap();
+        let default = lock_background(640, 360).unwrap();
+        assert_eq!(fallback, default);
+        let custom = lock_background_custom(640, 360, Some(WAITING)).unwrap();
+        assert_eq!(custom.len(), 640 * 360);
+        assert_ne!(custom, default);
     }
 }
