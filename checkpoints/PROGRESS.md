@@ -5949,3 +5949,20 @@ before the first presentation frame.
 - Verified: 21/21 M1 Rust tests + 186/186 Flutter tests pass. Physical 200-PC
   wired room measurement remains hardware-dependent; Windows x64 build & tests
   running on `phong-laptop`.
+
+## 2026-12-24 — M2: MSI installers, ADMX GPO, room-code pairing crypto, rolling update & room management
+
+- Added PBKDF2-HMAC-SHA256 + AES-256-GCM short-lived room-code pairing
+  (`PairingEnvelope`, `generate_pairing_code`, `seal_room_key_with_code`,
+  `open_room_key_with_code`) and `Channel::Audio` in `crates/classroom-crypto`.
+- Added WiX v4+ MSI definitions `packaging/windows/ClassroomStudent.wxs`
+  (service registration, firewall rules, silent MSI properties) and
+  `packaging/windows/ClassroomTeacher.wxs` plus `scripts/build-msi-windows.ps1`.
+- Added Active Directory Group Policy templates `packaging/windows/admx/Classroom.admx`
+  and `en-US/Classroom.adml`.
+- Added staged rolling update state machine (`lib/class/rolling_update.dart`:
+  1 canary -> 10 pilot -> full room, auto-halt & rollback on threshold breach)
+  and virtualized 200-PC Room Management UI with CSV import/export and settings
+  password hashing (`lib/class/room_management.dart`).
+- Verified: `classroom-crypto` tests + `rolling_update_test.dart` +
+  `room_management_test.dart` pass. MSI compilation queued for `phong-laptop`.

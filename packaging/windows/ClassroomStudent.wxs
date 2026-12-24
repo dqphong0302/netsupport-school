@@ -1,0 +1,75 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+  <Package Name="Classroom Student"
+           Manufacturer="Classroom Open Source"
+           Version="!(bind.FileVersion.StudentExe)"
+           UpgradeCode="7B2E6B3A-4E81-4D87-A2C2-58B94B38D201"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Classroom Student is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="TEACHER_IP" Value="" Secure="yes" />
+    <Property Id="ROOM_NAME" Value="" Secure="yes" />
+    <Property Id="PAIRING_CODE" Value="" Secure="yes" />
+
+    <Icon Id="StudentIcon.ico" SourceFile="$(var.PackagingDir)\app_student.ico" />
+    <Property Id="ARPPRODUCTICON" Value="StudentIcon.ico" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Classroom Student">
+        <Component Id="StudentBinary" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1101">
+          <File Id="StudentExe"
+                Source="$(var.BinDir)\ClassroomStudent.exe"
+                KeyPath="yes" />
+          <fw:FirewallException Id="StudentFirewallTcp"
+                                Name="Classroom Student (TCP)"
+                                Program="[#StudentExe]"
+                                Protocol="tcp"
+                                Scope="localSubnet"
+                                IgnoreFailure="yes" />
+          <fw:FirewallException Id="StudentFirewallUdp"
+                                Name="Classroom Student (UDP)"
+                                Program="[#StudentExe]"
+                                Protocol="udp"
+                                Scope="localSubnet"
+                                IgnoreFailure="yes" />
+        </Component>
+
+        <Component Id="GuardServiceBinary" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1102">
+          <File Id="GuardServiceExe"
+                Source="$(var.BinDir)\ClassroomGuardService.exe"
+                KeyPath="yes" />
+          <ServiceInstall Id="ClassroomGuardServiceInstall"
+                          Name="ClassroomGuardService"
+                          DisplayName="Classroom Guard Service"
+                          Description="Keeps Classroom Student active across user sessions and enforces classroom policies."
+                          Type="ownProcess"
+                          Start="auto"
+                          Account="LocalSystem"
+                          ErrorControl="normal"
+                          Arguments="--role guard-service" />
+          <ServiceControl Id="ClassroomGuardServiceControl"
+                          Name="ClassroomGuardService"
+                          Start="install"
+                          Stop="both"
+                          Remove="uninstall"
+                          Wait="no" />
+        </Component>
+
+        <Component Id="DeployConfigRegistry" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1103">
+          <RegistryKey Root="HKLM" Key="SOFTWARE\Classroom\Student">
+            <RegistryValue Name="TeacherIp" Type="string" Value="[TEACHER_IP]" />
+            <RegistryValue Name="RoomName" Type="string" Value="[ROOM_NAME]" />
+            <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+          </RegistryKey>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Classroom Student" Level="1">
+      <ComponentRef Id="StudentBinary" />
+      <ComponentRef Id="GuardServiceBinary" />
+      <ComponentRef Id="DeployConfigRegistry" />
+    </Feature>
+  </Package>
+</Wix>

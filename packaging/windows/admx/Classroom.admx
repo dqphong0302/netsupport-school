@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   revision="1.0"
+                   schemaVersion="1.0"
+                   xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="classroom" namespace="Classroom.Policies" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <categories>
+    <category name="ClassroomRoot" displayName="$(string.ClassroomRoot)" />
+  </categories>
+  <policies>
+    <policy name="TeacherIpPolicy"
+            class="Machine"
+            displayName="$(string.TeacherIpPolicy)"
+            explainText="$(string.TeacherIpPolicy_Help)"
+            presentation="$(presentation.TeacherIpPolicy)"
+            key="SOFTWARE\Policies\Classroom">
+      <parentCategory ref="ClassroomRoot" />
+      <supportedOn ref="windows:SUPPORTED_Windows7" />
+      <elements>
+        <text id="TeacherIp" valueName="TeacherIp" maxLength="64" />
+        <text id="RoomName" valueName="RoomName" maxLength="64" />
+      </elements>
+    </policy>
+    <policy name="RequireEncryptionPolicy"
+            class="Machine"
+            displayName="$(string.RequireEncryptionPolicy)"
+            explainText="$(string.RequireEncryptionPolicy_Help)"
+            key="SOFTWARE\Policies\Classroom"
+            valueName="SecurityMode">
+      <parentCategory ref="ClassroomRoot" />
+      <supportedOn ref="windows:SUPPORTED_Windows7" />
+      <enabledValue><string>required</string></enabledValue>
+      <disabledValue><string>optional</string></disabledValue>
+    </policy>
+    <policy name="MulticastShowPolicy"
+            class="Machine"
+            displayName="$(string.MulticastShowPolicy)"
+            explainText="$(string.MulticastShowPolicy_Help)"
+            key="SOFTWARE\Policies\Classroom"
+            valueName="MulticastShow">
+      <parentCategory ref="ClassroomRoot" />
+      <supportedOn ref="windows:SUPPORTED_Windows7" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+  </policies>
+</policyDefinitions>

@@ -1,0 +1,39 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+  <Package Name="Classroom Teacher Console"
+           Manufacturer="Classroom Open Source"
+           Version="1.2.0.0"
+           UpgradeCode="7B2E6B3A-4E81-4D87-A2C2-58B94B38D202"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Classroom Teacher Console is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="TeacherIcon.ico" SourceFile="$(var.PackagingDir)\app_teacher.ico" />
+    <Property Id="ARPPRODUCTICON" Value="TeacherIcon.ico" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Classroom Teacher">
+        <Files Include="$(var.TeacherBundleDir)\**" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Classroom">
+        <Component Id="TeacherShortcut" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F2101">
+          <Shortcut Id="TeacherStartShortcut"
+                    Name="Classroom Teacher Console"
+                    Description="Manage classroom computers and broadcast screen"
+                    Target="[INSTALLFOLDER]classroom_console.exe"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="TeacherIcon.ico" />
+          <RemoveFolder Id="CleanStartMenuDir" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\Classroom\Teacher" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Classroom Teacher Console" Level="1">
+      <ComponentRef Id="TeacherShortcut" />
+    </Feature>
+  </Package>
+</Wix>

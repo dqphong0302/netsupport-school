@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0"
+                           schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Classroom Group Policy Templates</displayName>
+  <description>Configure Classroom Student and Teacher defaults via Active Directory GPO.</description>
+  <resources>
+    <stringTable>
+      <string id="ClassroomRoot">Classroom</string>
+      <string id="TeacherIpPolicy">Configure Teacher IP and Room Name</string>
+      <string id="TeacherIpPolicy_Help">Sets the default Teacher IPv4 address and room identifier for Classroom Student endpoints.</string>
+      <string id="RequireEncryptionPolicy">Require encrypted classroom channels</string>
+      <string id="RequireEncryptionPolicy_Help">Rejects unauthenticated or plaintext peers when enabled.</string>
+      <string id="MulticastShowPolicy">Enable IP multicast for class screen broadcast</string>
+      <string id="MulticastShowPolicy_Help">Uses 239.255.x.y multicast for class-wide Show to scale to 200 PCs on a 1 Gbps switch.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="TeacherIpPolicy">
+        <textBox refId="TeacherIp"><label>Teacher IPv4 address:</label></textBox>
+        <textBox refId="RoomName"><label>Room name:</label></textBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>
