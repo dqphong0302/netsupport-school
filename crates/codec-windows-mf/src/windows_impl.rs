@@ -52,6 +52,11 @@ use crate::{
     CodecBackendKind, CodecDescriptor, H264Config,
 };
 
+/// Windows 7 Media Foundation SDK version (`MF_SDK_VERSION = 0x0001`,
+/// `MF_API_VERSION = 0x0070`). `windows-rs`'s `MF_VERSION` is `0x0002_0070`
+/// (Windows 8+), which Windows 7 SP1 rejects with `MF_E_BAD_STARTUP_VERSION`.
+const MF_VERSION_WIN7: u32 = 0x0001_0070;
+
 pub struct MediaFoundationRuntime {
     com_initialized: bool,
 }
@@ -68,8 +73,16 @@ impl MediaFoundationRuntime {
                 .ok()
                 .map_err(|error| mf_error("initialize COM", error))?;
             if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
-                CoUninitialize();
-                return Err(mf_error("start Media Foundation", error));
+                if let Err(win7_error) = MFStartup(MF_VERSION_WIN7, MFSTARTUP_FULL) {
+                    CoUninitialize();
+                    warn!(%win7_error, "Windows 7 Media Foundation fallback also failed");
+                    return Err(mf_error("start Media Foundation", error));
+                }
+                info!(
+                    %error,
+                    mf_version = format_args!("{MF_VERSION_WIN7:#010x}"),
+                    "Media Foundation started with Windows 7 compatibility version"
+                );
             }
         }
         Ok(Self {
@@ -556,9 +569,29 @@ fn activate_decoder(
         transform
             .SetInputType(0, &input_type, 0)
             .map_err(|error| mf_error("set H.264 decoder input type", error))?;
-        transform
-            .SetOutputType(0, &output_type, 0)
-            .map_err(|error| mf_error("set H.264 decoder output type", error))?;
+        if let Err(initial_err) = transform.SetOutputType(0, &output_type, 0) {
+            // Windows 7's msmpeg2vdec.dll may reject a manually constructed
+            // output type before SPS/PPS; pick its advertised NV12 type instead.
+            let mut negotiated = false;
+            for index in 0..32 {
+                let candidate = match transform.GetOutputAvailableType(0, index) {
+                    Ok(value) => value,
+                    Err(error) if error.code() == MF_E_NO_MORE_TYPES => break,
+                    Err(_) => break,
+                };
+                if candidate
+                    .GetGUID(ptr::from_ref(&MF_MT_SUBTYPE))
+                    .is_ok_and(|subtype| subtype == MFVideoFormat_NV12)
+                    && transform.SetOutputType(0, &candidate, 0).is_ok()
+                {
+                    negotiated = true;
+                    break;
+                }
+            }
+            if !negotiated {
+                return Err(mf_error("set H.264 decoder output type", initial_err));
+            }
+        }
     }
     // Negotiate first, then reassert the decoder attribute and record its actual
     // state. Microsoft H.264 uses UINT32/VT_UI4 here (unlike the encoder).
