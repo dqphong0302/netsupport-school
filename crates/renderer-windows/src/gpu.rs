@@ -163,8 +163,10 @@ impl GpuRenderer {
             let context = context.unwrap();
             let swap_chain = swap_chain.unwrap();
             // Limit driver-side buffering as well as the application slot.
-            let dxgi: IDXGIDevice1 = device.cast()?;
-            dxgi.SetMaximumFrameLatency(1)?;
+            // Best-effort: older Windows 7 WDDM drivers or WARP may not expose IDXGIDevice1.
+            if let Ok(dxgi) = device.cast::<IDXGIDevice1>() {
+                let _ = dxgi.SetMaximumFrameLatency(1);
+            }
             let dxgi_base: IDXGIDevice = device.cast()?;
             let adapter_handle = dxgi_base.GetAdapter()?;
             let factory: IDXGIFactory = adapter_handle.GetParent()?;
@@ -281,7 +283,7 @@ impl GpuRenderer {
                 self.context.OMSetRenderTargets(None, None);
                 self.target = None;
                 self.swap_chain.ResizeBuffers(
-                    2,
+                    0,
                     width,
                     height,
                     DXGI_FORMAT_B8G8R8A8_UNORM,

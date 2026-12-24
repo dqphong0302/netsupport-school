@@ -276,7 +276,11 @@ fn paint(canvas: &mut Canvas, background: &[u32], view: &LockView) {
     let mut y = top + 44;
     // Leave room for the closing note below the message.
     let rows = (h.saturating_sub(y + 50) / 26).min(8);
-    let lines = super::student_tools_ui::wrap(canvas, &view.message, w.min(900) - 80);
+    let lines = super::student_tools_ui::wrap(
+        canvas,
+        &view.message,
+        w.min(900).saturating_sub(80).max(1),
+    );
     for line in lines.iter().take(rows).filter(|l| !l.is_empty()) {
         let lw = canvas.text_width(line, 1);
         canvas.text(cx.saturating_sub(lw / 2), y, line, TEXT, 1);

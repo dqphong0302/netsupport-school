@@ -48,6 +48,9 @@ pub fn wake(bind_ip: Ipv4Addr, macs: &[String]) -> Result<usize> {
             let packet = magic_packet(*mac);
             for port in [9, 7] {
                 socket.send_to(&packet, SocketAddrV4::new(broadcast, port))?;
+                if broadcast != Ipv4Addr::BROADCAST {
+                    let _ = socket.send_to(&packet, SocketAddrV4::new(Ipv4Addr::BROADCAST, port));
+                }
             }
         }
     }

@@ -221,6 +221,7 @@ fn spawn(path: &str, args: &str) -> Result<()> {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
     let expanded = expand_env(path);
+    let expanded = expanded.trim().trim_matches('"').to_owned();
     let expanded_args = expand_env(args);
     let target = Path::new(&expanded);
     let mut command;

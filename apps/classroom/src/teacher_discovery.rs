@@ -170,13 +170,27 @@ fn knock_packet(control_port: u16) -> [u8; PACKET_LEN] {
     packet
 }
 
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = 0;
+    for (idx, ch) in text.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > max_bytes {
+            break;
+        }
+        end = next;
+    }
+    &text[..end]
+}
+
 fn knock_packet_for_room(control_port: u16, room_name: &str) -> Vec<u8> {
-    let room = room_name.trim();
-    let mut packet = Vec::with_capacity(PACKET_LEN + room.len().min(64));
+    let room = truncate_utf8(room_name.trim(), 64);
+    let mut packet = Vec::with_capacity(PACKET_LEN + room.len());
     packet.extend_from_slice(&knock_packet(control_port));
     if !room.is_empty() {
-        let bytes = room.as_bytes();
-        packet.extend_from_slice(&bytes[..bytes.len().min(64)]);
+        packet.extend_from_slice(room.as_bytes());
     }
     packet
 }
@@ -829,5 +843,17 @@ mod tests {
         );
         knocks.push(ip("10.0.51.77"));
         assert!(pinned.alternatives(&knocks).await.is_empty());
+    }
+
+    #[test]
+    fn room_knock_truncates_vietnamese_utf8_on_char_boundary() {
+        let long_room = "Phòng Thực Hành Tin Học Y Khoa Cơ Sở 1 — Tầng 5 Khu A ĐH Y Dược TP.HCM";
+        assert!(long_room.len() > 64);
+        let packet = knock_packet_for_room(47800, long_room);
+        assert!(packet.len() <= PACKET_LEN + 64);
+        let (port, parsed_room) = parse_knock_with_room(&packet).expect("valid UTF-8 knock");
+        assert_eq!(port, 47800);
+        assert!(long_room.starts_with(&parsed_room));
+        assert!(!parsed_room.is_empty());
     }
 }

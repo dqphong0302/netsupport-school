@@ -182,7 +182,9 @@ impl StudentToolsUi {
             popup: None,
             files: super::student_file_ui::FileProgress::default(),
             lock: None,
-            lock_retry: std::time::Instant::now(),
+            lock_retry: std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(2))
+                .unwrap_or_else(std::time::Instant::now),
         }
     }
     /// A lock the Teacher can no longer lift (silent for this long) ends itself.
