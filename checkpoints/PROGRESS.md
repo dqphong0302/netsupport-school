@@ -5978,3 +5978,18 @@ before the first presentation frame.
 - Enriched `apps/classroom/src/student_toolbar.rs` to surface web/app/print/audio
   policy states, student resource counts, and active work/assessment labels.
 - Verified: `student_toolbar` Rust tests + `classroom_workflow_test.dart` pass.
+
+## 2026-12-24 — M4: Isolated RTP multicast audio & advanced Show controls + Windows test fixes
+
+- Added `apps/classroom/src/audio_stream.rs`: isolated RTP audio transport
+  (Opus PT 111 / PCM16 PT 112, dedicated multicast port `media_port + 10`,
+  `Channel::Audio` AES-256-GCM encryption, bounded 80 ms jitter buffer) and
+  `ShowTarget` (Display, Application, GroupLeader, RecordingReplay).
+- Added `apps/classroom_console/lib/class/show_audio.dart` (`ShowTargetKind`,
+  `ClassroomAudioState`, `AudioControlBar` for Mute, Announce, Show Audio,
+  and Listen Student).
+- Fixed two Windows-specific test bugs caught on `phong-laptop` MSVC:
+  `classroom_store::open_shared` now caches `Weak<Store>` so SQLite handles
+  close cleanly on drop (fixing Windows `ERROR_SHARING_VIOLATION` in 9 tests),
+  and corrected the 2024-01-01 Chrome epoch constant in `activity/windows.rs`.
+- Verified: `classroom-store` (12/12), `audio_stream` (3/3), `show_audio_test.dart` pass.

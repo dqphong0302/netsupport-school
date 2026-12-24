@@ -367,8 +367,9 @@ impl Store {
 /// by every module (and test) that asks for the same directory. The first open
 /// also imports that directory's legacy files; see [`Store::import_legacy`].
 pub fn open_shared(directory: &Path) -> Result<Shared> {
-    static REGISTRY: std::sync::OnceLock<Mutex<std::collections::HashMap<PathBuf, Shared>>> =
-        std::sync::OnceLock::new();
+    static REGISTRY: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<PathBuf, std::sync::Weak<Store>>>,
+    > = std::sync::OnceLock::new();
     let directory = if directory.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -378,12 +379,12 @@ pub fn open_shared(directory: &Path) -> Result<Shared> {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(existing) = registry.get(directory) {
-        return Ok(Arc::clone(existing));
+    if let Some(existing) = registry.get(directory).and_then(std::sync::Weak::upgrade) {
+        return Ok(existing);
     }
     let store = Arc::new(Store::open(&directory.join(FILE_NAME))?);
     store.import_legacy(directory)?;
-    registry.insert(directory.to_path_buf(), Arc::clone(&store));
+    registry.insert(directory.to_path_buf(), Arc::downgrade(&store));
     Ok(store)
 }
 
@@ -483,6 +484,7 @@ mod tests {
             .filter_map(std::result::Result::ok)
             .any(|e| e.file_name().to_string_lossy().contains("corrupt"));
         assert!(aside, "corrupt database must be preserved, not deleted");
+        drop(fresh);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -524,6 +526,8 @@ mod tests {
         assert!(Arc::ptr_eq(&a, &b));
         a.put(ns::PROFILE, "k", &json!(1)).unwrap();
         assert_eq!(b.get(ns::PROFILE, "k").unwrap(), Some(json!(1)));
+        drop(a);
+        drop(b);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

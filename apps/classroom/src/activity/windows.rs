@@ -1081,9 +1081,10 @@ mod tests {
 
     #[test]
     fn chrome_timestamps_convert_to_unix_milliseconds() {
-        // 2024-01-01T00:00:00Z in Chrome's 1601-epoch microseconds.
+        // 2024-01-01T00:00:00Z in Chrome's 1601-epoch microseconds:
+        // (11_644_473_600 + 1_704_067_200) * 1_000_000 = 13_348_540_800_000_000.
         assert_eq!(
-            chrome_time_to_unix_ms(13_348_944_000_000_000),
+            chrome_time_to_unix_ms(13_348_540_800_000_000),
             1_704_067_200_000
         );
         assert_eq!(chrome_time_to_unix_ms(CHROME_EPOCH_OFFSET_US), 0);

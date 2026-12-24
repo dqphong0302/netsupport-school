@@ -36,6 +36,7 @@ use tracing::{info, warn};
 mod activity;
 mod ai_sites;
 mod app_control;
+mod audio_stream;
 mod benchmark;
 mod benchmark_report;
 mod class_rules;
