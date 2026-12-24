@@ -3,6 +3,7 @@
            Manufacturer="Classroom Open Source"
            Version="1.2.0.0"
            UpgradeCode="7B2E6B3A-4E81-4D87-A2C2-58B94B38D201"
+           InstallerVersion="500"
            Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Classroom Student is already installed." />
     <MediaTemplate EmbedCab="yes" />
@@ -20,6 +21,11 @@
           <File Id="StudentExe"
                 Source="$(var.BinDir)\ClassroomStudent.exe"
                 KeyPath="yes" />
+          <RegistryValue Root="HKLM"
+                         Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+                         Name="ClassroomStudent"
+                         Type="string"
+                         Value='"[INSTALLFOLDER]ClassroomStudent.exe" --role student' />
         </Component>
 
         <Component Id="GuardServiceBinary" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1102">

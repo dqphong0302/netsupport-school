@@ -1,0 +1,111 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Classroom Student (Windows 7+ x64)"
+           Manufacturer="Classroom Open Source"
+           Version="1.2.0.0"
+           UpgradeCode="7B2E6B3A-4E81-4D87-A2C2-58B94B38D201"
+           InstallerVersion="500"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Classroom Student is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="TEACHER_IP" Secure="yes" />
+    <Property Id="ROOM_NAME" Secure="yes" />
+    <Property Id="PAIRING_CODE" Secure="yes" />
+
+    <Icon Id="StudentIcon.ico" SourceFile="$(var.PackagingDir)\app_student.ico" />
+    <Property Id="ARPPRODUCTICON" Value="StudentIcon.ico" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Classroom Student">
+        <Component Id="StudentBinary" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1101">
+          <File Id="StudentExe"
+                Source="$(var.Win7Dir)\ClassroomStudent.exe"
+                KeyPath="yes" />
+          <RegistryValue Root="HKLM"
+                         Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+                         Name="ClassroomStudent"
+                         Type="string"
+                         Value='"[INSTALLFOLDER]ClassroomStudent.exe" --role student' />
+        </Component>
+
+        <Component Id="GuardServiceBinary" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1102">
+          <File Id="GuardServiceExe"
+                Source="$(var.Win7Dir)\ClassroomGuardService.exe"
+                KeyPath="yes" />
+          <ServiceInstall Id="ClassroomGuardServiceInstall"
+                          Name="ClassroomGuardService"
+                          DisplayName="Classroom Guard Service"
+                          Description="Keeps Classroom Student active and enforces classroom policies."
+                          Type="ownProcess"
+                          Start="auto"
+                          Account="LocalSystem"
+                          ErrorControl="normal"
+                          Arguments="--role guard-service" />
+          <ServiceControl Id="ClassroomGuardServiceControl"
+                          Name="ClassroomGuardService"
+                          Start="install"
+                          Stop="both"
+                          Remove="uninstall"
+                          Wait="no" />
+        </Component>
+
+        <Component Id="D3DCompilerDll" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1104">
+          <File Id="D3DCompiler47"
+                Source="$(var.Win7Dir)\d3dcompiler_47.dll"
+                KeyPath="yes" />
+        </Component>
+
+        <!-- Installed ONLY on Windows 7 (VersionNT = 601) so Win8/10/11 system DLLs are untouched -->
+        <Component Id="Win7ShimCombase" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1111" Condition="VersionNT &lt; 602">
+          <File Id="ShimCombase" Source="$(var.Win7Dir)\win7-shims\combase.dll" KeyPath="yes" />
+        </Component>
+        <Component Id="Win7ShimWinrt" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1112" Condition="VersionNT &lt; 602">
+          <File Id="ShimWinrt" Source="$(var.Win7Dir)\win7-shims\api-ms-win-core-winrt-l1-1-0.dll" KeyPath="yes" />
+        </Component>
+        <Component Id="Win7ShimWinrtErr" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1113" Condition="VersionNT &lt; 602">
+          <File Id="ShimWinrtErr" Source="$(var.Win7Dir)\win7-shims\api-ms-win-core-winrt-error-l1-1-0.dll" KeyPath="yes" />
+        </Component>
+        <Component Id="Win7ShimShcore" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1114" Condition="VersionNT &lt; 602">
+          <File Id="ShimShcore" Source="$(var.Win7Dir)\win7-shims\api-ms-win-shcore-scaling-l1-1-1.dll" KeyPath="yes" />
+        </Component>
+
+        <Component Id="DeployConfigRegistry" Guid="A934D1E2-7C41-4A92-92A1-4D871A2F1103">
+          <RegistryKey Root="HKLM" Key="SOFTWARE\Classroom\Student">
+            <RegistryValue Name="TeacherIp" Type="string" Value="[TEACHER_IP]" />
+            <RegistryValue Name="RoomName" Type="string" Value="[ROOM_NAME]" />
+            <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+          </RegistryKey>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <CustomAction Id="AddFirewallRule"
+                  Directory="System64Folder"
+                  ExeCommand='netsh.exe advfirewall firewall add rule name="Classroom Student" dir=in action=allow program="[INSTALLFOLDER]ClassroomStudent.exe" enable=yes profile=domain,private'
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+    <CustomAction Id="RemoveFirewallRule"
+                  Directory="System64Folder"
+                  ExeCommand='netsh.exe advfirewall firewall delete rule name="Classroom Student"'
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="AddFirewallRule" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="RemoveFirewallRule" Before="RemoveFiles" Condition='REMOVE="ALL"' />
+    </InstallExecuteSequence>
+
+    <Feature Id="MainFeature" Title="Classroom Student" Level="1">
+      <ComponentRef Id="StudentBinary" />
+      <ComponentRef Id="GuardServiceBinary" />
+      <ComponentRef Id="D3DCompilerDll" />
+      <ComponentRef Id="Win7ShimCombase" />
+      <ComponentRef Id="Win7ShimWinrt" />
+      <ComponentRef Id="Win7ShimWinrtErr" />
+      <ComponentRef Id="Win7ShimShcore" />
+      <ComponentRef Id="DeployConfigRegistry" />
+    </Feature>
+  </Package>
+</Wix>

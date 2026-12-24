@@ -9,7 +9,8 @@ use windows::{
         Foundation::{HMODULE, HWND},
         Graphics::{
             Direct3D::{
-                ID3DBlob, D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_11_0,
+                ID3DBlob, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP,
+                D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
                 D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
             },
             Direct3D11::{
@@ -31,7 +32,8 @@ use windows::{
                 },
                 IDXGIDevice, IDXGIDevice1, IDXGIFactory, IDXGISwapChain, DXGI_MWA_NO_ALT_ENTER,
                 DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_CHAIN_FLAG,
-                DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                DXGI_SWAP_EFFECT_DISCARD, DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                DXGI_USAGE_RENDER_TARGET_OUTPUT,
             },
         },
     },
@@ -95,38 +97,68 @@ impl GpuRenderer {
         // SAFETY: HWND belongs to this thread; output pointers are initialized
         // Options. D3D retains its own resource references, managed by windows-rs.
         unsafe {
-            let desc = DXGI_SWAP_CHAIN_DESC {
-                BufferDesc: DXGI_MODE_DESC {
-                    Width: width,
-                    Height: height,
-                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    ..Default::default()
-                },
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
-                OutputWindow: window,
-                Windowed: true.into(),
-                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                ..Default::default()
-            };
+            // Windows 10+ prefers FLIP_DISCARD; Windows 7/8 require DISCARD.
+            // Fall back to WARP if the hardware adapter rejects D3D11 (e.g. old
+            // Win7 GPU driver or RDP session).
+            let attempts = [
+                (D3D_DRIVER_TYPE_HARDWARE, DXGI_SWAP_EFFECT_FLIP_DISCARD, 2u32),
+                (D3D_DRIVER_TYPE_HARDWARE, DXGI_SWAP_EFFECT_DISCARD, 1u32),
+                (D3D_DRIVER_TYPE_WARP, DXGI_SWAP_EFFECT_DISCARD, 1u32),
+            ];
+            let feature_levels = [
+                D3D_FEATURE_LEVEL_11_0,
+                D3D_FEATURE_LEVEL_10_1,
+                D3D_FEATURE_LEVEL_10_0,
+            ];
             let (mut device, mut context, mut swap_chain) = (None, None, None);
-            D3D11CreateDeviceAndSwapChain(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                Some(&[D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0]),
-                D3D11_SDK_VERSION,
-                Some(ptr::addr_of!(desc)),
-                Some(ptr::addr_of_mut!(swap_chain)),
-                Some(ptr::addr_of_mut!(device)),
-                None,
-                Some(ptr::addr_of_mut!(context)),
-            )?;
+            let mut last_err = None;
+            for (driver, swap_effect, buffers) in attempts {
+                let desc = DXGI_SWAP_CHAIN_DESC {
+                    BufferDesc: DXGI_MODE_DESC {
+                        Width: width,
+                        Height: height,
+                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        ..Default::default()
+                    },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                    BufferCount: buffers,
+                    OutputWindow: window,
+                    Windowed: true.into(),
+                    SwapEffect: swap_effect,
+                    ..Default::default()
+                };
+                match D3D11CreateDeviceAndSwapChain(
+                    None,
+                    driver,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    Some(&feature_levels),
+                    D3D11_SDK_VERSION,
+                    Some(ptr::addr_of!(desc)),
+                    Some(ptr::addr_of_mut!(swap_chain)),
+                    Some(ptr::addr_of_mut!(device)),
+                    None,
+                    Some(ptr::addr_of_mut!(context)),
+                ) {
+                    Ok(()) => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(err) => {
+                        device = None;
+                        context = None;
+                        swap_chain = None;
+                        last_err = Some(err);
+                    }
+                }
+            }
+            if let Some(err) = last_err {
+                return Err(err);
+            }
             let device = device.unwrap();
             let context = context.unwrap();
             let swap_chain = swap_chain.unwrap();
