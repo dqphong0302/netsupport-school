@@ -67,6 +67,20 @@ struct Client {
     progress_at: Instant,
 }
 
+/// Maximum unicast fallback endpoints allowed before the Teacher link would
+/// saturate, reserving 25 % headroom for control, thumbnails, and repair.
+pub fn max_unicast_for_link(link_mbps: u32, stream_mbps: f32) -> usize {
+    if link_mbps == 0 || stream_mbps <= 0.0 {
+        return usize::MAX;
+    }
+    let usable = (link_mbps as f32 * 0.75) - stream_mbps;
+    if usable <= 0.0 {
+        return 1;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    ((usable / stream_mbps).floor() as usize).max(1)
+}
+
 /// Which Students get the multicast copy and which their own unicast copy.
 #[derive(Debug, Default)]
 pub struct Routes {
@@ -74,6 +88,8 @@ pub struct Routes {
     clients: HashMap<u64, Client>,
     /// Multicast packets sent in this presentation.
     sent: u64,
+    /// Optional cap on unicast fallback receivers based on link speed.
+    max_unicast: Option<usize>,
 }
 
 impl Routes {
@@ -82,6 +98,21 @@ impl Routes {
             enabled,
             ..Self::default()
         }
+    }
+
+    pub fn with_unicast_limit(mut self, max_unicast: usize) -> Self {
+        self.max_unicast = Some(max_unicast.max(1));
+        self
+    }
+
+    /// True when more Students are on unicast than the link-speed budget allows
+    /// (signals the caller to reduce bitrate/FPS and surface a warning).
+    pub fn unicast_cap_exceeded(&self) -> bool {
+        let Some(limit) = self.max_unicast else {
+            return false;
+        };
+        let (_, unicast, _) = self.counts();
+        unicast > limit
     }
 
     /// A Student's media route is ready; multicast-capable ones start on the
@@ -198,6 +229,18 @@ mod tests {
         let mut routes = Routes::new(false);
         routes.ready(1, true, Instant::now());
         assert_eq!(routes.route(1), Route::Unicast);
+    }
+
+    #[test]
+    fn unicast_fallback_cap_tracks_link_speed() {
+        assert_eq!(max_unicast_for_link(100, 6.0), 11);
+        assert_eq!(max_unicast_for_link(1000, 6.0), 124);
+        let start = Instant::now();
+        let mut routes = Routes::new(true).with_unicast_limit(1);
+        routes.ready(1, false, start);
+        assert!(!routes.unicast_cap_exceeded());
+        routes.ready(2, false, start);
+        assert!(routes.unicast_cap_exceeded());
     }
 
     #[test]

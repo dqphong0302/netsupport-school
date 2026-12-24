@@ -111,15 +111,16 @@ class StudentIconView extends StatelessWidget {
               ),
             ),
           ),
-          _ => SingleChildScrollView(
+          _ => GridView.builder(
             padding: const EdgeInsets.all(12),
-            child: Wrap(
-              spacing: style == IconStyle.large ? 10 : 4,
-              runSpacing: style == IconStyle.large ? 14 : 4,
-              children: [
-                for (final r in rows) _item(r, small: style == IconStyle.small),
-              ],
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: style == IconStyle.large ? 104 : 168,
+              mainAxisExtent: style == IconStyle.large ? 86 : 26,
+              crossAxisSpacing: style == IconStyle.large ? 10 : 4,
+              mainAxisSpacing: style == IconStyle.large ? 14 : 4,
             ),
+            itemCount: rows.length,
+            itemBuilder: (_, i) => _item(rows[i], small: style == IconStyle.small),
           ),
         },
       ),
@@ -249,7 +250,7 @@ class StudentIconView extends StatelessWidget {
 
   Widget _details() {
     const header = TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600);
-    return ListView(
+    return Column(
       children: [
         Container(
           color: const Color(0xffeef1f5),
@@ -263,33 +264,42 @@ class StudentIconView extends StatelessWidget {
             ],
           ),
         ),
-        for (final r in rows)
-          _interactive(r, () {
-            final l = look(r);
-            final isSelected = selected.contains('${r['id']}');
-            return Container(
-              color: isSelected ? const Color(0xffd5e4f7) : null,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              child: DefaultTextStyle.merge(
-                style: const TextStyle(fontSize: 11.5),
-                child: Row(
-                  children: [
-                    _avatar(l, 16),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      flex: 3,
-                      child: Text(l.label, overflow: TextOverflow.ellipsis),
+        Expanded(
+          child: ListView.builder(
+            itemCount: rows.length,
+            itemExtent: 24,
+            itemBuilder: (_, i) {
+              final r = rows[i];
+              final l = look(r);
+              final isSelected = selected.contains('${r['id']}');
+              return _interactive(
+                r,
+                Container(
+                  color: isSelected ? const Color(0xffd5e4f7) : null,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  child: DefaultTextStyle.merge(
+                    style: const TextStyle(fontSize: 11.5),
+                    child: Row(
+                      children: [
+                        _avatar(l, 16),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          flex: 3,
+                          child: Text(l.label, overflow: TextOverflow.ellipsis),
+                        ),
+                        for (final d in l.details)
+                          Expanded(
+                            flex: 2,
+                            child: Text(d, overflow: TextOverflow.ellipsis),
+                          ),
+                      ],
                     ),
-                    for (final d in l.details)
-                      Expanded(
-                        flex: 2,
-                        child: Text(d, overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
+                  ),
                 ),
-              ),
-            );
-          }()),
+              );
+            },
+          ),
+        ),
       ],
     );
   }

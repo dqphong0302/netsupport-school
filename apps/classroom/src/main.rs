@@ -1263,6 +1263,12 @@ fn run_teacher_media_session(
             config.network.send_pacing_mbps,
         )),
     )?;
+    if let Some(group) = multicast {
+        repair.set_multicast_endpoint(Some(SocketAddrV4::new(
+            group,
+            config.network.media_port,
+        )));
+    }
     let stop = AtomicBool::new(false);
     let (forward, receiver) = std::sync::mpsc::sync_channel(256);
     thread::scope(|scope| {
@@ -1388,8 +1394,16 @@ fn run_teacher_media_inner(
     let mut previous_refine = refine.stats;
     let mut refine_qp_supported = None::<bool>;
     let mut overlay_clients = HashSet::<u64>::new();
-    // B1 (docs/39): Students on the class multicast group, and who can be.
-    let mut routes = multicast::Routes::new(multicast.is_some());
+    // B1 (docs/39) & M1 (docs/44): Students on the class multicast group, with
+    // unicast fallback capped by link speed.
+    let link_mbps = if config.network.send_pacing_mbps > 0 {
+        config.network.send_pacing_mbps
+    } else {
+        1000
+    };
+    let stream_mbps = (config.video.target_bitrate_kbps as f32 / 1000.0).max(1.0);
+    let mut routes = multicast::Routes::new(multicast.is_some())
+        .with_unicast_limit(multicast::max_unicast_for_link(link_mbps, stream_mbps));
     let mut multicast_clients = HashSet::<u64>::new();
     let mut multicast_moved = 0_u64;
     if let Some(group) = multicast {
@@ -4012,7 +4026,15 @@ mod tests {
         assert!(Cli::try_parse_from([
             "Classroom",
             "--benchmark-students",
-            "41",
+            "200",
+            "--benchmark-output",
+            "logs"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "Classroom",
+            "--benchmark-students",
+            "201",
             "--benchmark-output",
             "logs"
         ])

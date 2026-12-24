@@ -5929,3 +5929,23 @@ before the first presentation frame.
   artwork provenance and proposed Apache-2.0 license pending co-author sign-off).
 - Verified: `cargo test -p classroom-app --bin Classroom -- desktop_art student_lock`
   (6/6 pass) and `cargo check --workspace --target x86_64-pc-windows-gnu` pass.
+
+## 2026-12-24 — M1 software: 200-PC caps, multicast Student broadcast, NACK coalescing, UI virtualization
+
+- Lifted the 40-student cap to 200 in `benchmark.rs`, `benchmark_report.rs`, and
+  `bin/transport_probe.rs`.
+- Switched `student_broadcast.rs` to class multicast (`multicast::class_group`,
+  `multicast::Routes`, `presentation.multicast_group`) with automatic per-student
+  unicast fallback on stall.
+- Added 25 ms NACK coalescing in `teacher_repair.rs`: duplicate NACKs from
+  multiple students for the same sequence trigger a single multicast repair
+  and suppress redundant unicast resends.
+- Added link-speed unicast fallback cap (`multicast::max_unicast_for_link`,
+  `Routes::with_unicast_limit`, `unicast_cap_exceeded`) wired into the Teacher
+  presentation loop.
+- Virtualized `StudentIconView` (`GridView.builder` for large/small icons,
+  `ListView.builder` for details) and added `BatchCommandSummary` /
+  `BatchSummaryBar` for class-wide command outcomes with Retry Failed.
+- Verified: 21/21 M1 Rust tests + 186/186 Flutter tests pass. Physical 200-PC
+  wired room measurement remains hardware-dependent; Windows x64 build & tests
+  running on `phong-laptop`.

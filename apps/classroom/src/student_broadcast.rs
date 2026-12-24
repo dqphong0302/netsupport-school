@@ -125,6 +125,19 @@ pub fn run(
     presentation.preserve_aspect = config.video.presentation_preserve_aspect;
     presentation.stream_id = stream_id;
     presentation.teacher_media_udp_port = u32::from(socket.local_addr()?.port());
+    let multicast_group = config
+        .network
+        .multicast_show
+        .then(|| super::multicast::class_group(bind_ip))
+        .flatten();
+    if let Some(group) = multicast_group {
+        presentation.multicast_group = u32::from(group);
+        let _ = socket.set_multicast_ttl_v4(1);
+        let _ = socket.set_multicast_loop_v4(true);
+        let _ = socket2::SockRef::from(&socket).set_multicast_if_v4(&bind_ip);
+        let mcast_endpoint = SocketAddrV4::new(group, config.network.media_port);
+        repair.set_multicast_endpoint(Some(mcast_endpoint));
+    }
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -140,6 +153,8 @@ pub fn run(
         let router = scope.spawn(|| repair.route(receiver, forward, &router_stop));
         let result = (|| -> Result<()> {
             let mut endpoints = HashMap::new();
+            let mut multicast_capable = HashMap::new();
+            let mut routes = super::multicast::Routes::new(multicast_group.is_some());
             let mut ready = HashSet::new();
             let mut gate = super::keyframe_gate::KeyframeGate::new(Duration::from_millis(400));
             let mut buffer = [0u8; 2048];
@@ -168,11 +183,19 @@ pub fn run(
                     match event {
                         TeacherMediaEvent::Registered(r) => {
                             endpoints.insert(r.client_id, r.endpoint);
+                            multicast_capable.insert(r.client_id, r.multicast);
                             gate.request(Instant::now());
                         }
                         TeacherMediaEvent::Disconnected { client_id, .. } => {
                             endpoints.remove(&client_id);
+                            multicast_capable.remove(&client_id);
+                            routes.remove(client_id);
                             ready.remove(&client_id);
+                        }
+                        TeacherMediaEvent::ReceiverReport {
+                            client_id, report, ..
+                        } => {
+                            routes.report(client_id, report.received_packets, Instant::now());
                         }
                         TeacherMediaEvent::KeyframeRequested { .. } => gate.request(Instant::now()),
                         _ => {}
@@ -189,7 +212,9 @@ pub fn run(
                                     *endpoint = peer;
                                     repair.ready(id, peer);
                                     if ready.insert(id) {
-                                        tracing::info!(client_id = id, endpoint = %peer, "Student relay established class UDP route");
+                                        let mcast = multicast_capable.get(&id).copied().unwrap_or(false);
+                                        routes.ready(id, mcast, Instant::now());
+                                        tracing::info!(client_id = id, endpoint = %peer, multicast = mcast, "Student relay established class UDP route");
                                         gate.request(Instant::now());
                                     }
                                 }
@@ -270,8 +295,33 @@ pub fn run(
                     let deadline = now + Duration::from_millis(2);
                     let mut budget =
                         super::udp_sender::SendBudget::new(now, Duration::from_millis(2));
+                    let (mcast_count, _, _) = routes.counts();
+                    if let Some(group) = multicast_group.filter(|_| mcast_count > 0) {
+                        let mcast_target =
+                            SocketAddrV4::new(group, config.network.media_port);
+                        match budget.send_to_paced(
+                            &socket,
+                            &buffer[..n],
+                            mcast_target,
+                            &pacer,
+                            deadline,
+                        ) {
+                            Ok(_) => {
+                                sent += 1;
+                                routes.sent(1);
+                            }
+                            Err(error) => {
+                                errors += 1;
+                                send_deadline_errors +=
+                                    u64::from(error.kind() == std::io::ErrorKind::TimedOut);
+                                last_send_error = error.to_string().chars().take(160).collect();
+                            }
+                        }
+                    }
                     for (id, endpoint) in &endpoints {
-                        if ready.contains(id) {
+                        if ready.contains(id)
+                            && routes.route(*id) == super::multicast::Route::Unicast
+                        {
                             match budget.send_to_paced(
                                 &socket,
                                 &buffer[..n],
@@ -288,6 +338,9 @@ pub fn run(
                                 }
                             }
                         }
+                    }
+                    if !routes.evaluate(now).is_empty() {
+                        gate.request(now);
                     }
                 }
                 if last_metrics.elapsed() >= Duration::from_secs(5) {

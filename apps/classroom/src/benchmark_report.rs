@@ -20,8 +20,8 @@ struct Report {
 
 pub fn generate(directory: &Path, expected: u16) -> Result<()> {
     ensure!(
-        (1..=40).contains(&expected),
-        "expected Students must be in 1..=40"
+        (1..=200).contains(&expected),
+        "expected Students must be in 1..=200"
     );
     let teacher = parse(&read_log(&directory.join("teacher.log"))?, "teacher")?;
     let mut paths = fs::read_dir(directory)?

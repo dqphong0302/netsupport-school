@@ -11,11 +11,19 @@ use std::{
     },
     time::{Duration, Instant},
 };
+/// Coalescing window for duplicate NACKs from different Students: when a second
+/// Student asks for the same sequence inside this window and a multicast group
+/// is active, repair sends one multicast copy instead of N unicast copies.
+const COALESCE_WINDOW: Duration = Duration::from_millis(25);
+
 #[derive(Default)]
 struct State {
     packets: VecDeque<(Instant, u16, Arc<Vec<u8>>)>,
     evicted: VecDeque<(Instant, u16, bool)>,
     endpoints: HashMap<u64, SocketAddrV4>,
+    multicast_endpoint: Option<SocketAddrV4>,
+    /// sequence -> (last_nack_at, first_requester, already_multicast_sent)
+    recent_nacks: HashMap<u16, (Instant, u64, bool)>,
 }
 #[derive(Default)]
 pub struct Stats {
@@ -29,6 +37,8 @@ pub struct Stats {
     pub capacity_evictions: AtomicU64,
     pub stale_repairs: AtomicU64,
     pub resent: AtomicU64,
+    pub multicast_repairs: AtomicU64,
+    pub coalesced_nacks: AtomicU64,
     pub bytes: AtomicU64,
     pub errors: AtomicU64,
     pub would_block: AtomicU64,
@@ -81,6 +91,9 @@ impl RepairService {
     pub fn ready(&self, id: u64, endpoint: SocketAddrV4) {
         self.state.lock().unwrap().endpoints.insert(id, endpoint);
     }
+    pub fn set_multicast_endpoint(&self, endpoint: Option<SocketAddrV4>) {
+        self.state.lock().unwrap().multicast_endpoint = endpoint;
+    }
     pub fn remove(&self, id: u64) {
         self.state.lock().unwrap().endpoints.remove(&id);
     }
@@ -129,56 +142,75 @@ impl RepairService {
             return;
         }
         let started = Instant::now();
-        let (endpoint, packets) = {
+        let packets: Vec<(SocketAddrV4, Arc<Vec<u8>>, Instant, bool)> = {
             let mut state = self.state.lock().unwrap();
             self.prune(&mut state, started);
+            state
+                .recent_nacks
+                .retain(|_, (at, _, _)| started.saturating_duration_since(*at) <= COALESCE_WINDOW);
             let Some(&endpoint) = state.endpoints.get(&client) else {
                 return;
             };
-            let packets: Vec<_> = message
-                .sequence_numbers
-                .iter()
-                .take(MAX_NACK_SEQUENCES)
-                .filter_map(|sequence| {
-                    self.stats.requested.fetch_add(1, Ordering::Relaxed);
-                    let found = u16::try_from(*sequence)
-                        .ok()
-                        .and_then(|seq| {
-                            state
-                                .packets
-                                .iter()
-                                .rev()
-                                .find(|(_, number, _)| *number == seq)
-                        })
-                        .map(|(at, _, bytes)| (Arc::clone(bytes), *at));
-                    if found.is_none() {
-                        self.stats.misses.fetch_add(1, Ordering::Relaxed);
-                        let counter = match u16::try_from(*sequence) {
-                            Err(_) => &self.stats.invalid_misses,
-                            Ok(seq) => match state
-                                .evicted
-                                .iter()
-                                .rev()
-                                .find(|(_, number, _)| *number == seq)
-                            {
-                                Some((_, _, true)) => &self.stats.expired_misses,
-                                Some((_, _, false)) => &self.stats.capacity_misses,
-                                None => &self.stats.unknown_misses,
-                            },
-                        };
-                        counter.fetch_add(1, Ordering::Relaxed);
-                        if u16::try_from(*sequence).is_ok() {
-                            self.stats.keyframe_pending.store(true, Ordering::Release);
-                        }
+            let multicast = state.multicast_endpoint;
+            let mut out = Vec::new();
+            for sequence in message.sequence_numbers.iter().take(MAX_NACK_SEQUENCES) {
+                self.stats.requested.fetch_add(1, Ordering::Relaxed);
+                let found = u16::try_from(*sequence)
+                    .ok()
+                    .and_then(|seq| {
+                        state
+                            .packets
+                            .iter()
+                            .rev()
+                            .find(|(_, number, _)| *number == seq)
+                            .map(|(at, _, bytes)| (seq, Arc::clone(bytes), *at))
+                    });
+                let Some((seq, bytes, cached_at)) = found else {
+                    self.stats.misses.fetch_add(1, Ordering::Relaxed);
+                    let counter = match u16::try_from(*sequence) {
+                        Err(_) => &self.stats.invalid_misses,
+                        Ok(seq) => match state
+                            .evicted
+                            .iter()
+                            .rev()
+                            .find(|(_, number, _)| *number == seq)
+                        {
+                            Some((_, _, true)) => &self.stats.expired_misses,
+                            Some((_, _, false)) => &self.stats.capacity_misses,
+                            None => &self.stats.unknown_misses,
+                        },
+                    };
+                    counter.fetch_add(1, Ordering::Relaxed);
+                    if u16::try_from(*sequence).is_ok() {
+                        self.stats.keyframe_pending.store(true, Ordering::Release);
                     }
-                    found
-                })
-                .collect();
-            (endpoint, packets)
+                    continue;
+                };
+                if let Some(mcast) = multicast {
+                    match state.recent_nacks.get_mut(&seq) {
+                        Some((_, first_client, already_mcast)) if *first_client != client => {
+                            self.stats.coalesced_nacks.fetch_add(1, Ordering::Relaxed);
+                            if *already_mcast {
+                                // Already multicast within the coalescing window.
+                                continue;
+                            }
+                            *already_mcast = true;
+                            out.push((mcast, bytes, cached_at, true));
+                            continue;
+                        }
+                        None => {
+                            state.recent_nacks.insert(seq, (started, client, false));
+                        }
+                        _ => {}
+                    }
+                }
+                out.push((endpoint, bytes, cached_at, false));
+            }
+            out
         };
         // Do not hold the cache lock during socket I/O; retry budget is shared.
         let mut budget = crate::udp_sender::SendBudget::new(started, Duration::from_millis(5));
-        for (packet, cached_at) in packets {
+        for (target, packet, cached_at, is_multicast) in packets {
             self.timings
                 .lock()
                 .unwrap()
@@ -190,10 +222,15 @@ impl RepairService {
                 continue;
             }
             if budget
-                .send_to_paced(&self.socket, &packet, endpoint, &self.pacer, deadline)
+                .send_to_paced(&self.socket, &packet, target, &self.pacer, deadline)
                 .is_ok()
             {
                 self.stats.resent.fetch_add(1, Ordering::Relaxed);
+                if is_multicast {
+                    self.stats
+                        .multicast_repairs
+                        .fetch_add(1, Ordering::Relaxed);
+                }
                 self.stats
                     .bytes
                     .fetch_add(packet.len() as u64, Ordering::Relaxed);
@@ -370,5 +407,34 @@ mod tests {
         assert_eq!(service.stats.expired_misses.load(Ordering::Relaxed), 1);
         assert_eq!(service.stats.invalid_misses.load(Ordering::Relaxed), 1);
         assert_eq!(service.stats.resent.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn duplicate_nacks_from_multiple_students_coalesce_to_one_multicast_repair() {
+        let mcast_sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let std::net::SocketAddr::V4(mcast_addr) = mcast_sink.local_addr().unwrap() else {
+            unreachable!()
+        };
+        let service = RepairService::new(
+            UdpSocket::bind("127.0.0.1:0").unwrap(),
+            Duration::from_millis(300),
+        )
+        .unwrap();
+        service.set_multicast_endpoint(Some(mcast_addr));
+        service.ready(1, "127.0.0.1:12341".parse().unwrap());
+        service.ready(2, "127.0.0.1:12342".parse().unwrap());
+        service.ready(3, "127.0.0.1:12343".parse().unwrap());
+        service.cache(42, &[9, 8, 7], Instant::now());
+        let nack = protocol::Nack {
+            stream_id: 1,
+            sequence_numbers: vec![42],
+        };
+        // Student 1 gets unicast; Student 2 triggers 1 multicast; Student 3 is suppressed.
+        service.respond(1, &nack);
+        service.respond(2, &nack);
+        service.respond(3, &nack);
+        assert_eq!(service.stats.resent.load(Ordering::Relaxed), 2);
+        assert_eq!(service.stats.multicast_repairs.load(Ordering::Relaxed), 1);
+        assert_eq!(service.stats.coalesced_nacks.load(Ordering::Relaxed), 2);
     }
 }

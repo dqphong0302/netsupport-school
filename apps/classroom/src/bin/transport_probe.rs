@@ -66,8 +66,8 @@ struct Args {
 fn main() -> Result<()> {
     let args = Args::parse();
     ensure!(
-        (1..=40).contains(&args.receivers),
-        "receivers must be 1..40"
+        (1..=200).contains(&args.receivers),
+        "receivers must be 1..=200"
     );
     ensure!((1..=16).contains(&args.workers), "workers must be 1..16");
     ensure!(

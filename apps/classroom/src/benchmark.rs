@@ -15,7 +15,7 @@ use tracing::info;
 
 #[derive(Debug, Args)]
 pub struct BenchmarkArgs {
-    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=40),
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=200),
         requires = "benchmark_output",
         conflicts_with_all = ["role", "headless", "share_seconds", "teacher_ip", "bind_ip"],
         help = "Run one Teacher and N headless Students locally, save logs and CSV reports")]
@@ -32,7 +32,7 @@ pub struct BenchmarkArgs {
     #[arg(long, requires = "expected_students", conflicts_with_all = ["role", "headless", "share_seconds"],
         help = "Generate CSV reports from a directory of complete, unmodified M5 logs")]
     pub benchmark_report: Option<PathBuf>,
-    #[arg(long, requires = "benchmark_report", value_parser = clap::value_parser!(u16).range(1..=40))]
+    #[arg(long, requires = "benchmark_report", value_parser = clap::value_parser!(u16).range(1..=200))]
     pub expected_students: Option<u16>,
 }
 
@@ -204,8 +204,8 @@ async fn wait_for_teacher(child: &mut Child, path: &Path) -> Result<()> {
 
 fn media_ports(first: u16, students: u16) -> Result<Vec<u16>> {
     ensure!(
-        (1..=40).contains(&students),
-        "Student count must be in 1..=40"
+        (1..=200).contains(&students),
+        "Student count must be in 1..=200"
     );
     ensure!(first > 0, "media port must not be zero");
     first
@@ -248,6 +248,7 @@ mod tests {
         assert_eq!(media_ports(47810, 3).unwrap(), vec![47810, 47812, 47814]);
         assert!(media_ports(65530, 5).is_err());
         assert!(media_ports(47810, 0).is_err());
-        assert!(media_ports(47810, 41).is_err());
+        assert_eq!(media_ports(47810, 200).unwrap().len(), 200);
+        assert!(media_ports(47810, 201).is_err());
     }
 }
