@@ -5993,3 +5993,16 @@ before the first presentation frame.
   close cleanly on drop (fixing Windows `ERROR_SHARING_VIOLATION` in 9 tests),
   and corrected the 2024-01-01 Chrome epoch constant in `activity/windows.rs`.
 - Verified: `classroom-store` (12/12), `audio_stream` (3/3), `show_audio_test.dart` pass.
+
+## 2026-12-24 — M5: Unified Assessment Engine (Survey, Q&A, Exam, Journal PDF)
+
+- Added `apps/classroom/src/assessment.rs`: unified Question model
+  (MultipleChoice, TrueFalse, ShortAnswer, TextHighlight) stripping answer keys
+  before sending to Students, Teacher-side `grade_submission`, atomic Student
+  `StudentDraft` disk persistence/resume, `SurveyTally`, and `QaSession`
+  (FirstToAnswer, EnterAnswer, PotLuck, Team scoring).
+- Added `apps/classroom_console/lib/class/assessment.dart`: CSV question import,
+  exam grade CSV export, valid PDF 1.4 `generateStudentJournalPdf`, and
+  `SurveyResultsView` widget.
+- Verified: 200-student concurrent submission + 10% mid-exam disconnect/resume
+  Rust test + `assessment_test.dart` pass.
