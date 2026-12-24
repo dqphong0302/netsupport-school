@@ -382,6 +382,7 @@ mod tests {
             media_udp_port: 47_810,
             feedback_udp_port: 47_811,
             pointer_overlay: true,
+            secure: true,
         });
         let encoded = original.encode_to_vec();
         let decoded = Envelope::decode(encoded.as_slice()).unwrap();

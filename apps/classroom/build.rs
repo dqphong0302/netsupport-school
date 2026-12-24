@@ -25,6 +25,27 @@ fn main() {
     }
 }
 
+/// Each executable shows the icon of the role it runs: `Classroom.exe` is the
+/// Teacher, the other two belong to a Student PC.
+const WINDOWS_BINS: [(&str, &str); 3] = [
+    ("Classroom", "app_teacher.ico"),
+    ("ClassroomStudent", "app_student.ico"),
+    ("ClassroomGuardService", "app_student.ico"),
+];
+
+/// Resource-script line that embeds `name` from `packaging/windows`.
+fn icon_resource(name: &str) -> String {
+    let path = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest"))
+        .join("../../packaging/windows")
+        .join(name);
+    println!("cargo:rerun-if-changed={}", path.display());
+    assert!(path.is_file(), "missing icon {}", path.display());
+    format!(
+        "1 ICON \"{}\"\n",
+        path.display().to_string().replace('\\', "/")
+    )
+}
+
 fn windows_manifest() {
     // Explicit normal-user execution prevents Windows installer heuristics
     // from requesting elevation merely because a copied helper has a new name.
@@ -35,11 +56,14 @@ fn windows_manifest() {
         #[cfg(windows)]
         {
             let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
-            let resources = output.join("Classroom-version.rc");
-            std::fs::write(&resources, version_resource()).expect("write version resource");
-            embed_resource::compile(&resources, embed_resource::NONE)
-                .manifest_optional()
-                .expect("embed version resource");
+            for (bin, icon) in WINDOWS_BINS {
+                let resources = output.join(format!("{bin}-version.rc"));
+                std::fs::write(&resources, icon_resource(icon) + &version_resource())
+                    .expect("write version resource");
+                embed_resource::compile_for(&resources, [bin], embed_resource::NONE)
+                    .manifest_optional()
+                    .expect("embed version resource");
+            }
         }
         return;
     }
@@ -56,17 +80,6 @@ fn windows_manifest() {
 </requestedPrivileges></security></trustInfo></assembly>"#,
     )
     .expect("write manifest");
-    let resources = output.join("Classroom.rc");
-    std::fs::write(
-        &resources,
-        format!(
-            "1 24 \"{}\"\n{}",
-            manifest.display().to_string().replace('\\', "/"),
-            version_resource()
-        ),
-    )
-    .expect("write resources");
-    let object = output.join("Classroom-resources.o");
     let tool = std::env::var("CLASSROOM_WINDRES").unwrap_or_else(|_| {
         if cfg!(windows) {
             "windres".into()
@@ -74,20 +87,31 @@ fn windows_manifest() {
             "x86_64-w64-mingw32-windres".into()
         }
     });
-    let status = Command::new(&tool)
-        .arg("-i")
-        .arg(&resources)
-        .arg("-O")
-        .arg("coff")
-        .arg("-o")
-        .arg(&object)
-        .status()
-        .expect("Windows GNU build needs windres (override CLASSROOM_WINDRES)");
-    assert!(
-        status.success(),
-        "windres failed to embed asInvoker manifest"
-    );
-    println!("cargo:rustc-link-arg={}", object.display());
+    for (bin, icon) in WINDOWS_BINS {
+        let resources = output.join(format!("{bin}.rc"));
+        std::fs::write(
+            &resources,
+            format!(
+                "1 24 \"{}\"\n{}{}",
+                manifest.display().to_string().replace('\\', "/"),
+                icon_resource(icon),
+                version_resource()
+            ),
+        )
+        .expect("write resources");
+        let object = output.join(format!("{bin}-resources.o"));
+        let status = Command::new(&tool)
+            .arg("-i")
+            .arg(&resources)
+            .arg("-O")
+            .arg("coff")
+            .arg("-o")
+            .arg(&object)
+            .status()
+            .expect("Windows GNU build needs windres (override CLASSROOM_WINDRES)");
+        assert!(status.success(), "windres failed to embed {bin} resources");
+        println!("cargo:rustc-link-arg-bin={bin}={}", object.display());
+    }
 }
 
 /// Version information shown in file properties and read by security tools:

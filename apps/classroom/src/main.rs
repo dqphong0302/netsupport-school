@@ -44,6 +44,7 @@ mod clipboard_guard;
 mod compact_log;
 mod dashboard_view;
 mod decode_health;
+mod desktop_art;
 mod desktop_tray;
 mod dev_update;
 mod diagnostics;
@@ -2231,6 +2232,9 @@ async fn run_student_media(
             std::sync::Arc::clone(&inbox),
         ));
     }
+    let screen_use = desktop
+        .as_ref()
+        .map_or_else(desktop_art::ScreenUse::default, |d| d.screen_use.clone());
     let presenting = std::sync::Arc::new(AtomicBool::new(false));
     let tools = classroom_tools::student(
         SocketAddrV4::new(
@@ -2255,6 +2259,7 @@ async fn run_student_media(
                 std::sync::Arc::clone(&presenting),
                 std::sync::Arc::clone(&inbox.badge_broadcast_suppressed),
                 std::sync::Arc::clone(&inbox.badge_broadcast_suppression_applied),
+                screen_use,
                 config.clone(),
             )
         });
@@ -2279,6 +2284,7 @@ async fn run_student_media(
             break 'agent;
         }
         if let Some(desktop) = desktop.as_mut() {
+            desktop.connected = false;
             desktop.pump(&format!("Connecting to Teacher {teacher_ip}"), false);
             if desktop.exit_requested {
                 break 'agent;
@@ -2376,6 +2382,7 @@ async fn run_student_media(
                 break 'agent;
             }
             if let Some(desktop) = desktop.as_mut() {
+                desktop.connected = true;
                 desktop.pump(&format!("Connected to Teacher {teacher_ip}"), false);
                 if desktop.exit_requested {
                     break 'agent;

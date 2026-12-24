@@ -13,8 +13,9 @@ STAGING="$ROOT/target/student-macos-staging/Classroom Student.app"
 OUTPUT_DIR="${CLASSROOM_MAC_OUTPUT_DIR:-$ROOT/target}"
 mkdir -p "$OUTPUT_DIR"
 APP="$OUTPUT_DIR/Classroom Student.app"
-mkdir -p "$STAGING/Contents/MacOS"
+mkdir -p "$STAGING/Contents/MacOS" "$STAGING/Contents/Resources"
 cp target/release/ClassroomStudent "$STAGING/Contents/MacOS/ClassroomStudent"
+cp packaging/macos/app_student.icns "$STAGING/Contents/Resources/AppIcon.icns"
 cat > "$STAGING/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -23,6 +24,7 @@ cat > "$STAGING/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ClassroomStudent</string>
 <key>CFBundleName</key><string>Classroom Student</string>
 <key>CFBundleDisplayName</key><string>Classroom Student</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0.0</string>
 <key>CFBundleVersion</key><string>1</string>

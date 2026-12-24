@@ -65,6 +65,7 @@ impl Publisher {
         ip: Ipv4Addr,
         handle: &tokio::runtime::Handle,
         presenting: Arc<AtomicBool>,
+        screen_use: super::desktop_art::ScreenUse,
         observer_ip: Ipv4Addr,
     ) -> Result<Self> {
         let listener = std::net::TcpListener::bind((ip, 0))?;
@@ -158,6 +159,7 @@ impl Publisher {
             {
                 let online = roster.lock().unwrap().snapshot().iter().any(|r| r.online);
                 had_viewer |= online;
+                screen_use.set(online, online && input.enabled());
                 if (had_viewer && !online)
                     || (!had_viewer && began.elapsed() > Duration::from_secs(15))
                 {
@@ -236,6 +238,7 @@ impl Publisher {
                 }
                 thread::sleep(Duration::from_millis(5));
             }
+            screen_use.set(false, false);
             drop(input); // release injected keys/buttons and exclusive input before join
             let cancelled_by_caller = cancel.load(Ordering::Acquire);
             let presentation_started = presenting.load(Ordering::Acquire);

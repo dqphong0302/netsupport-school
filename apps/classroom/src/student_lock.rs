@@ -10,10 +10,10 @@ use minifb::{Window, WindowOptions};
 use std::time::{Duration, Instant};
 
 const TITLE: &str = "Classroom · Screen locked";
-const BACKGROUND: u32 = 0x000f_1b24;
-const ACCENT: u32 = 0x007d_d3dc;
+/// Only seen if the lock picture cannot be prepared.
+const BACKGROUND: u32 = 0x0004_2a6b;
 const TEXT: u32 = 0x00e6_eef2;
-const MUTED: u32 = 0x009a_b0bb;
+const MUTED: u32 = 0x00b8_cfe6;
 const REDRAW: Duration = Duration::from_millis(250);
 
 /// `(x, y, width, height)` of the area to cover: every monitor on Windows.
@@ -166,6 +166,8 @@ fn raise(_window: &Window) {}
 pub struct LockScreen {
     window: Window,
     canvas: Canvas,
+    /// Lock picture scaled to the canvas once; empty until first needed.
+    background: Vec<u32>,
     pub epoch: u64,
     view: LockView,
     last_draw: Instant,
@@ -204,6 +206,7 @@ impl LockScreen {
         let mut lock = Self {
             window,
             canvas: Canvas::new(w, h),
+            background: Vec::new(),
             epoch,
             view: view.clone(),
             last_draw: Instant::now() - REDRAW,
@@ -232,7 +235,14 @@ impl LockScreen {
     }
     fn present(&mut self) -> Result<()> {
         self.canvas.set_density(self.window.backing_scale());
-        self.draw();
+        if !self.view.blank && self.background.len() != self.canvas.pixels.len() {
+            let (w, h) = (self.canvas.pixel_width(), self.canvas.pixel_height());
+            match super::desktop_art::lock_background(w, h) {
+                Ok(picture) => self.background = picture,
+                Err(error) => tracing::warn!(%error, "Lock picture unavailable"),
+            }
+        }
+        paint(&mut self.canvas, &self.background, &self.view);
         self.window.update_with_buffer(
             &self.canvas.pixels,
             self.canvas.pixel_width(),
@@ -241,40 +251,37 @@ impl LockScreen {
         self.last_draw = Instant::now();
         Ok(())
     }
-    fn draw(&mut self) {
-        let (w, h) = (self.canvas.width, self.canvas.height);
-        if self.view.blank {
-            self.canvas.fill_rect([0, 0, w, h], 0);
-            return;
-        }
-        self.canvas.fill_rect([0, 0, w, h], BACKGROUND);
-        let cx = w / 2;
-        let top = h / 3;
-        // Padlock: shackle (three bars) above a solid body.
-        self.canvas.fill_rect([cx - 22, top - 38, 8, 40], ACCENT);
-        self.canvas.fill_rect([cx + 14, top - 38, 8, 40], ACCENT);
-        self.canvas.fill_rect([cx - 22, top - 46, 44, 8], ACCENT);
-        self.canvas.fill_rect([cx - 38, top, 76, 58], ACCENT);
-        self.canvas
-            .fill_rect([cx - 5, top + 16, 10, 22], BACKGROUND);
-        let title = "This computer is locked";
-        let tw = self.canvas.text_width(title, 2);
-        self.canvas
-            .text(cx.saturating_sub(tw / 2), top + 92, title, TEXT, 2);
-        let mut y = top + 140;
-        let lines =
-            super::student_tools_ui::wrap(&self.canvas, &self.view.message, w.min(900) - 80);
-        for line in lines.iter().take(8).filter(|l| !l.is_empty()) {
-            let lw = self.canvas.text_width(line, 1);
-            self.canvas
-                .text(cx.saturating_sub(lw / 2), y, line, TEXT, 1);
-            y += 26;
-        }
-        let note = "Your teacher will unlock it shortly";
-        let nw = self.canvas.text_width(note, 1);
-        self.canvas
-            .text(cx.saturating_sub(nw / 2), y + 14, note, MUTED, 1);
+}
+
+fn paint(canvas: &mut Canvas, background: &[u32], view: &LockView) {
+    let (w, h) = (canvas.width, canvas.height);
+    if view.blank {
+        canvas.fill_rect([0, 0, w, h], 0);
+        return;
     }
+    if background.len() == canvas.pixels.len() {
+        canvas.pixels.copy_from_slice(background);
+    } else {
+        canvas.fill_rect([0, 0, w, h], BACKGROUND);
+    }
+    let cx = w / 2;
+    // The padlock in the picture ends at 63 % of the height.
+    let top = h * 67 / 100;
+    let title = "This computer is locked";
+    let tw = canvas.text_width(title, 2);
+    canvas.text(cx.saturating_sub(tw / 2), top, title, TEXT, 2);
+    let mut y = top + 44;
+    // Leave room for the closing note below the message.
+    let rows = (h.saturating_sub(y + 50) / 26).min(8);
+    let lines = super::student_tools_ui::wrap(canvas, &view.message, w.min(900) - 80);
+    for line in lines.iter().take(rows).filter(|l| !l.is_empty()) {
+        let lw = canvas.text_width(line, 1);
+        canvas.text(cx.saturating_sub(lw / 2), y, line, TEXT, 1);
+        y += 26;
+    }
+    let note = "Your teacher will unlock it shortly";
+    let nw = canvas.text_width(note, 1);
+    canvas.text(cx.saturating_sub(nw / 2), y + 14, note, MUTED, 1);
 }
 
 /// Owner of a lock screen. On Windows the window and its input hooks live on a
@@ -395,5 +402,36 @@ impl Lock {
     }
     pub fn pump(&mut self) -> Result<()> {
         self.0.pump()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn painted(w: usize, h: usize, blank: bool) -> Vec<u32> {
+        let background = super::super::desktop_art::lock_background(w, h).unwrap();
+        let mut canvas = Canvas::new(w, h);
+        let view = LockView {
+            message: "Hãy nhìn lên bảng. Kiểm tra bắt đầu lúc 9:00.
+"
+            .repeat(12),
+            blank,
+        };
+        paint(&mut canvas, &background, &view);
+        canvas.pixels
+    }
+
+    #[test]
+    fn blank_stays_black_and_long_messages_fit_small_screens() {
+        assert!(painted(800, 600, true).iter().all(|p| *p == 0));
+        for (w, h) in [(800, 600), (1024, 600), (1366, 768), (1920, 1080)] {
+            let art = super::super::desktop_art::lock_background(w, h).unwrap();
+            let shown = painted(w, h, false);
+            assert_ne!(art, shown, "text is drawn at {w}x{h}");
+            // The last rows stay picture only: nothing runs off the bottom.
+            let tail = w * (h - 8);
+            assert_eq!(art[tail..], shown[tail..], "{w}x{h}");
+        }
     }
 }

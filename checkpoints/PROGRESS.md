@@ -5879,3 +5879,39 @@ Bước tiếp theo là tái hiện giới hạn monitoring 64 peer ở 63/64/65
   Measure real image sizes, control p95, UI, thread and memory cost, reconnects
   and the 60-minute soak. Projection profiles and the 1080p/40 gate are unchanged.
 - Flutter console tests passed (185/185).
+
+## 2026-12-24 — Completion plan (documentation only)
+
+- Added [docs/44](../docs/44_COMPLETION_PLAN.md): feature gap against the v11.20
+  manual plus selected 15.x items, open-source and 200-PC requirements,
+  milestones M0–M7. It supersedes the status table and roadmap of docs/32.
+- Source check: 69 of 233 drawn assets are named in code; Teacher still ships the
+  default Flutter app icon and `ClassroomStudent.exe` embeds none.
+- No source change, build, test or LAN measurement.
+- Owner decisions pending (docs/44 section 8). Next step: M0 icon wiring.
+
+## 2026-12-24 — M0 part 1: application icons, tray states, lock picture, CI
+
+- Teacher on Windows and macOS uses the Classroom icon instead of the Flutter
+  logo. `Classroom.exe` embeds the Teacher icon; `ClassroomStudent.exe` and
+  `ClassroomGuardService.exe` embed the Student icon (`apps/classroom/build.rs`).
+  The macOS Student bundle carries `app_student.icns`.
+- `desktop_art.rs`: tray icons at 16/20/24/32 px. The Student tray shows
+  disconnected, connected, viewed (live view, not thumbnails), controlled and
+  locked. `tray_help` is not used: a Student is never told that the Teacher has
+  handled the request, so the icon would stay on.
+- The lock screen shows the drawn padlock; Blank stays solid black. The picture
+  is scaled by height and fades at the sides on a two-monitor desktop.
+- `.github/workflows/ci.yml` runs Rust tests on Windows and macOS and Flutter
+  analyze/test on every push. It has not run on GitHub yet.
+- `protocol` tests did not compile (missing `secure` field); fixed.
+- History scan (own patterns; gitleaks is not installed): no key or token found
+  in 136 commits. LAN addresses and user names remain in docs and scripts.
+
+Verified: workspace `cargo test` and `flutter test` pass on macOS; Windows GNU
+release build contains the icons. Not verified: running on Windows, tray at real
+DPI, MSVC resource build. No paired release build, no deployment.
+
+Remaining in M0: licence decision (LICENSE, NOTICE, CONTRIBUTING, SECURITY),
+personal data in docs before publishing, custom lock picture, waiting picture
+before the first presentation frame.

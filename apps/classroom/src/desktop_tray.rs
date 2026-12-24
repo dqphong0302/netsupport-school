@@ -16,12 +16,29 @@ pub enum Command {
 #[cfg(any(windows, target_os = "macos"))]
 mod native {
     use super::{Command, Result};
+    use crate::desktop_art::{self, TrayState};
     use tray_icon::{
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
         Icon, TrayIcon, TrayIconBuilder,
     };
+    fn native_icon(art: desktop_art::Picture) -> Result<Icon> {
+        Ok(Icon::from_rgba(art.rgba, art.width, art.height)?)
+    }
+    /// Pixel size the system draws tray icons at (16 at 100 %, 32 at 200 %).
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    fn tray_pixels() -> u32 {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        // SAFETY: GetSystemMetrics has no preconditions and only reads system state.
+        u32::try_from(unsafe { GetSystemMetrics(SM_CXSMICON) }).unwrap_or(16)
+    }
+    #[cfg(not(windows))]
+    fn tray_pixels() -> u32 {
+        32 // the menu bar scales a Retina-size picture down itself
+    }
     pub struct DesktopTray {
         icon: TrayIcon,
+        shown: TrayState,
         show: MenuItem,
         settings: MenuItem,
         help: MenuItem,
@@ -61,32 +78,21 @@ mod native {
                 menu.append(&restart)?;
                 menu.append(&exit)?;
             }
-            // Small code-generated monitor symbol, no image/network dependency.
-            let mut rgba = vec![0_u8; 24 * 24 * 4];
-            for y in 3..21 {
-                for x in 3..21 {
-                    if y <= 16
-                        || (y >= 19 && (8..16).contains(&x))
-                        || ((10..14).contains(&x) && y >= 16)
-                    {
-                        let i = (y * 24 + x) * 4;
-                        let color = if (5..19).contains(&x) && (5..15).contains(&y) {
-                            [235, 243, 255, 255]
-                        } else {
-                            [30, 78, 136, 255]
-                        };
-                        rgba[i..i + 4].copy_from_slice(&color);
-                    }
-                }
-            }
+            let pixels = tray_pixels();
+            let first = if teacher {
+                desktop_art::teacher_tray(pixels)?
+            } else {
+                desktop_art::student_tray(TrayState::Disconnected, pixels)?
+            };
             let icon = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 .with_tooltip("Classroom")
-                .with_icon(Icon::from_rgba(rgba, 24, 24)?)
+                .with_icon(native_icon(first)?)
                 .build()?;
             tracing::info!(teacher, "native Classroom tray ready");
             Ok(Self {
                 icon,
+                shown: TrayState::Disconnected,
                 show,
                 settings,
                 help,
@@ -120,6 +126,20 @@ mod native {
             }
             None
         }
+        /// Student only: changes the icon to match what is happening.
+        pub fn set_state(&mut self, state: TrayState) {
+            if self.shown == state {
+                return;
+            }
+            // Recorded even on failure, so a broken shell is not retried per frame.
+            self.shown = state;
+            let changed = desktop_art::student_tray(state, tray_pixels())
+                .and_then(native_icon)
+                .and_then(|icon| Ok(self.icon.set_icon(Some(icon))?));
+            if let Err(error) = changed {
+                tracing::warn!(%error, ?state, "Student tray icon could not be changed");
+            }
+        }
         pub fn update(&mut self, status: &str, settings_enabled: bool) {
             self.settings.set_enabled(settings_enabled);
             if self.last_status != status {
@@ -144,6 +164,7 @@ impl DesktopTray {
     pub fn poll(&self) -> Option<Command> {
         None
     }
+    pub fn set_state(&mut self, _state: super::desktop_art::TrayState) {}
     pub fn update(&mut self, _status: &str, _settings_enabled: bool) {}
 }
 
@@ -278,6 +299,9 @@ pub struct StudentDesktop {
     toolbar: super::student_toolbar::StudentToolbar,
     host: minifb::Window,
     tray: Option<DesktopTray>,
+    /// Whether the Teacher control connection is up.
+    pub connected: bool,
+    pub screen_use: super::desktop_art::ScreenUse,
     pub exit_requested: bool,
     pub settings_requested: bool,
     pub restart_requested: bool,
@@ -313,6 +337,8 @@ impl StudentDesktop {
             connection_preference: None,
             host,
             tray,
+            connected: false,
+            screen_use: super::desktop_art::ScreenUse::default(),
             exit_requested: false,
             settings_requested: false,
             restart_requested: false,
@@ -353,6 +379,15 @@ impl StudentDesktop {
             } else {
                 status.to_owned()
             };
+            let locked = self
+                .connection_preference
+                .as_ref()
+                .is_some_and(|i| i.lock_state().1.is_some());
+            tray.set_state(super::desktop_art::TrayState::of(
+                self.connected,
+                locked,
+                &self.screen_use,
+            ));
             tray.update(&status, !presenting);
             if let Some(command) = tray.poll() {
                 tracing::info!(?command, presenting, "Student tray command");

@@ -800,6 +800,7 @@ pub fn student(
     presenting: Arc<AtomicBool>,
     badge_broadcast_suppressed: Arc<AtomicBool>,
     badge_broadcast_suppression_applied: Arc<AtomicBool>,
+    screen_use: crate::desktop_art::ScreenUse,
     config: classroom_config::Config,
 ) -> Worker {
     let runtime = tokio::runtime::Handle::current();
@@ -820,6 +821,7 @@ pub fn student(
                     &presenting,
                     &badge_broadcast_suppressed,
                     &badge_broadcast_suppression_applied,
+                    &screen_use,
                     &canceled,
                     &config,
                     &runtime,
@@ -845,6 +847,7 @@ fn capture_requests(
     presenting: &Arc<AtomicBool>,
     badge_broadcast_suppressed: &Arc<AtomicBool>,
     badge_broadcast_suppression_applied: &Arc<AtomicBool>,
+    screen_use: &crate::desktop_art::ScreenUse,
     stop: &AtomicBool,
     config: &classroom_config::Config,
     runtime: &tokio::runtime::Handle,
@@ -903,6 +906,7 @@ fn capture_requests(
                         *local.ip(),
                         runtime,
                         Arc::clone(presenting),
+                        screen_use.clone(),
                         match socket.peer_addr()? {
                             SocketAddr::V4(p) => *p.ip(),
                             SocketAddr::V6(_) => anyhow::bail!("IPv4 Observe peer required"),
@@ -1256,6 +1260,7 @@ mod tests {
                 &Arc::new(AtomicBool::new(true)),
                 &Arc::new(AtomicBool::new(false)),
                 &Arc::new(AtomicBool::new(false)),
+                &crate::desktop_art::ScreenUse::default(),
                 &canceled,
                 &classroom_config::Config::load(None).unwrap().0,
                 runtime.handle(),
@@ -1316,6 +1321,7 @@ mod tests {
                 &Arc::new(AtomicBool::new(true)),
                 &Arc::new(AtomicBool::new(false)),
                 &Arc::new(AtomicBool::new(false)),
+                &crate::desktop_art::ScreenUse::default(),
                 &canceled,
                 &classroom_config::Config::load(None).unwrap().0,
                 runtime.handle(),
