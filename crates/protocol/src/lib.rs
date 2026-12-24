@@ -141,6 +141,10 @@ pub struct HelloStudent {
     /// Receiver holds the room key, so a secure Teacher may accept it.
     #[prost(bool, tag = "8")]
     pub secure: bool,
+    /// Optional room identifier (e.g. "A505"); when a Teacher sets a room name,
+    /// only Students with the matching room name (case-insensitive) are accepted.
+    #[prost(string, tag = "9")]
+    pub room_name: String,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -383,6 +387,7 @@ mod tests {
             feedback_udp_port: 47_811,
             pointer_overlay: true,
             secure: true,
+            room_name: "A505".to_owned(),
         });
         let encoded = original.encode_to_vec();
         let decoded = Envelope::decode(encoded.as_slice()).unwrap();

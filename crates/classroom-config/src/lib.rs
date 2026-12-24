@@ -408,6 +408,18 @@ pub struct NetworkConfig {
     /// network drops multicast fall back to unicast (docs/39 B1).
     #[serde(default = "default_true")]
     pub multicast_show: bool,
+    /// Optional room identifier (e.g. "A505"). When non-empty, Students send it
+    /// in registration and Teachers accept only Students in the matching room.
+    #[serde(default)]
+    pub room_name: String,
+    /// Subnet prefix length for automatic Teacher discovery (24 = /24, 23 = /23
+    /// for 200+ PC rooms spanning two /24 blocks). Default: 23.
+    #[serde(default = "default_discovery_prefix_len")]
+    pub discovery_prefix_len: u8,
+}
+
+const fn default_discovery_prefix_len() -> u8 {
+    23
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -837,6 +849,16 @@ impl Config {
         ) {
             return Err(ConfigError::Validation(
                 "network.teacher_ip_mode must be infer_room_then_fallback or explicit".to_owned(),
+            ));
+        }
+        if self.network.room_name.trim().chars().count() > 64 {
+            return Err(ConfigError::Validation(
+                "network.room_name must be at most 64 characters".to_owned(),
+            ));
+        }
+        if !matches!(self.network.discovery_prefix_len, 23 | 24) {
+            return Err(ConfigError::Validation(
+                "network.discovery_prefix_len must be 23 (/23) or 24 (/24)".to_owned(),
             ));
         }
         if self.network.interface.trim().is_empty() {

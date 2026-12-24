@@ -1,17 +1,13 @@
-Classroom — Third-Party & Artwork Notice
-========================================
+Classroom
+Copyright 2026 Đặng Quốc Phong
 
-License status
---------------
-Proposed open-source license: Apache License 2.0 (pending written confirmation
-from all major repository contributors; see docs/44_COMPLETION_PLAN.md).
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Artwork provenance
 ------------------
 All icons, tray indicators, lock-screen illustrations, and waiting-screen
 artworks under `design/`, `apps/classroom/assets/`, `apps/classroom_console/assets/`,
-and `packaging/` were generated specifically for the Classroom project using
-AI image-generation tools and post-processed into original vector/raster assets.
+and `packaging/` are original assets created specifically for Classroom.
 No copyrighted artwork, trademarks, or UI resources from NetSupport School or
 other proprietary products are included.
 

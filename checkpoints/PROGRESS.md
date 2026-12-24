@@ -6042,3 +6042,24 @@ before the first presentation frame.
   documented: 40–200 PC wired switch measurement (`docs/06`, `docs/43`),
   physical Windows 7 x64 boot check, code-signing certificate, and written
   open-source license confirmation from co-author Mai Van Manh.
+
+## 2026-12-24 — Apache-2.0 LICENSE, Custom Student Room Mode & /23 + /24 subnet discovery
+
+- Added `LICENSE` (Apache License 2.0, Copyright 2026 Đặng Quốc Phong), updated
+  `Cargo.toml` (`license = "Apache-2.0"`) and `NOTICE`.
+- Implemented true Room Mode across Student and Teacher:
+  - Added `network.room_name` and `network.discovery_prefix_len` (default `23`,
+    valid `23` or `24`) in `crates/classroom-config`.
+  - Added additive `HelloStudent.room_name` (`tag = 9`) in `crates/protocol` and
+    case-insensitive room enforcement (`install_room_name`, `check_room`) in
+    `crates/control-transport`.
+  - Added custom `Room name` and `Discovery subnet prefix (23/24)` fields in the
+    native Student Settings window (`apps/classroom/src/student_settings.rs`),
+    plus `--room <NAME>` CLI flag and Windows Registry `RoomName` fallback
+    (`HKLM\SOFTWARE\Policies\Classroom` / `HKLM\SOFTWARE\Classroom\Student`).
+- Upgraded `apps/classroom/src/teacher_discovery.rs` (`subnet_hosts_prefix`) to
+  scan both `/24` (253 peers) and `/23` (509 peers, prioritizing own `.200` then
+  sibling `.200`) for 200+ PC classrooms spanning `/23` subnets.
+- Verified: `protocol`, `classroom-config`, `control-transport`, `teacher_discovery`,
+  `student_settings`, and Windows cross-check all pass; rebuilding paired Windows
+  x64 release + MSIs on `phong-laptop`.

@@ -444,6 +444,7 @@ async fn handle_authorized(
         return Err(ControlError::UnexpectedMessage);
     };
     super::check_secure(&hello)?;
+    super::check_room(&hello)?;
     if authorized.as_ref().is_some_and(|(_, token)| {
         hello.instance_id != *token && hello.instance_id != format!("{token}:view")
     }) {
@@ -824,6 +825,7 @@ mod tests {
                 feedback_udp_port: 47811,
                 pointer_overlay: false,
                 secure: false,
+                room_name: String::new(),
             }),
         )
         .await

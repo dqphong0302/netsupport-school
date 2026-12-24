@@ -343,6 +343,7 @@ pub async fn register_student_for_presentation(
         pointer_overlay: registration.pointer_overlay,
         multicast: registration.multicast,
         secure: CIPHER.get().is_some(),
+        room_name: current_room_name(),
     });
     info!(%teacher, local_addr = %stream.local_addr()?, "student registration TCP connected; sending Hello");
     write_envelope(&mut stream, &hello).await.map_err(|error| {
@@ -631,6 +632,7 @@ pub async fn register_student(
         pointer_overlay: registration.pointer_overlay,
         multicast: registration.multicast,
         secure: CIPHER.get().is_some(),
+        room_name: current_room_name(),
     });
     write_envelope(&mut stream, &hello).await?;
     let response = read_envelope(&mut stream).await?;
@@ -771,6 +773,48 @@ fn check_secure(hello: &protocol::HelloStudent) -> Result<(), ControlError> {
         return Err(ControlError::UnexpectedMessage);
     }
     Ok(())
+}
+
+static ROOM_NAME: std::sync::OnceLock<std::sync::Mutex<String>> = std::sync::OnceLock::new();
+
+fn room_cell() -> &'static std::sync::Mutex<String> {
+    ROOM_NAME.get_or_init(|| std::sync::Mutex::new(String::new()))
+}
+
+/// Set the local room name for both Student registration and Teacher filtering.
+/// Empty string disables room filtering (accepts any Student).
+pub fn install_room_name(room: impl Into<String>) {
+    let clean = room.into().trim().chars().take(64).collect::<String>();
+    *room_cell()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = clean;
+}
+
+/// Currently configured room name (empty when unfiltered).
+#[must_use]
+pub fn current_room_name() -> String {
+    room_cell()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+pub(crate) fn check_room(hello: &protocol::HelloStudent) -> Result<(), ControlError> {
+    let expected = current_room_name();
+    if expected.is_empty() {
+        return Ok(());
+    }
+    if hello.room_name.trim().eq_ignore_ascii_case(&expected) {
+        Ok(())
+    } else {
+        info!(
+            expected = %expected,
+            got = %hello.room_name,
+            hostname = %hello.hostname,
+            "rejected Student from a different room"
+        );
+        Err(ControlError::UnexpectedMessage)
+    }
 }
 
 async fn write_envelope(
@@ -973,5 +1017,29 @@ mod tests {
             media_endpoint_ip(peer, Some(Ipv4Addr::new(192, 168, 100, 254))),
             Ipv4Addr::new(192, 168, 10, 102)
         );
+    }
+
+    #[test]
+    fn room_filter_accepts_same_room_case_insensitively_and_rejects_other_rooms() {
+        let mut hello = protocol::HelloStudent {
+            hostname: "pc-01".into(),
+            instance_id: "id-1".into(),
+            selected_local_ip: "10.0.54.11".into(),
+            media_udp_port: 47810,
+            feedback_udp_port: 47811,
+            pointer_overlay: false,
+            multicast: true,
+            secure: false,
+            room_name: "a505".into(),
+        };
+        install_room_name("A505");
+        assert!(check_room(&hello).is_ok());
+        hello.room_name = "B201".into();
+        assert!(check_room(&hello).is_err());
+        hello.room_name = String::new();
+        assert!(check_room(&hello).is_err());
+        // Empty room filter accepts any Student.
+        install_room_name("");
+        assert!(check_room(&hello).is_ok());
     }
 }

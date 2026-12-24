@@ -24,8 +24,9 @@ pub fn apply_saved(config: &mut Config, profile: &Path) -> Result<()> {
     Ok(())
 }
 fn overlay(config: &Config) -> String {
-    format!("[network]\nteacher_ip = \"{}\"\nteacher_ip_mode = \"explicit\"\nteacher_discovery = {}\ncontrol_port = {}\nmedia_port = {}\nfeedback_port = {}\n\n[video]\njitter_buffer_ms = {}\nnack_repair_ms = {}\n\n[app]\nlog_level = {:?}\n",
-        config.network.teacher_ip, config.network.teacher_discovery, config.network.control_port, config.network.media_port,
+    format!("[network]\nteacher_ip = \"{}\"\nteacher_ip_mode = \"explicit\"\nteacher_discovery = {}\nroom_name = {:?}\ndiscovery_prefix_len = {}\ncontrol_port = {}\nmedia_port = {}\nfeedback_port = {}\n\n[video]\njitter_buffer_ms = {}\nnack_repair_ms = {}\n\n[app]\nlog_level = {:?}\n",
+        config.network.teacher_ip, config.network.teacher_discovery, config.network.room_name.trim(),
+        config.network.discovery_prefix_len, config.network.control_port, config.network.media_port,
         config.network.feedback_port, config.video.jitter_buffer_ms, config.video.nack_repair_ms,
         config.app.log_level)
 }
@@ -38,7 +39,9 @@ pub fn save(config: &Config, profile: &Path) -> Result<()> {
 struct Input(Arc<Mutex<Vec<char>>>);
 impl InputCallback for Input {
     fn add_char(&mut self, value: u32) {
-        if let Some(c) = char::from_u32(value).filter(|c| c.is_ascii_digit() || *c == '.') {
+        if let Some(c) = char::from_u32(value)
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '.' | '-' | '_' | ' '))
+        {
             if let Ok(mut chars) = self.0.lock() {
                 chars.push(c);
             }
@@ -85,6 +88,16 @@ fn fields(config: &Config, teacher: Ipv4Addr) -> Vec<Field> {
         Field {
             label: "Packet repair (ms, 1-100)",
             value: config.video.nack_repair_ms.to_string(),
+            page: 1,
+        },
+        Field {
+            label: "Room name (custom room, e.g. A505; empty = any)",
+            value: config.network.room_name.clone(),
+            page: 1,
+        },
+        Field {
+            label: "Discovery subnet prefix (23 = /23, 24 = /24)",
+            value: config.network.discovery_prefix_len.to_string(),
             page: 1,
         },
     ]
@@ -136,6 +149,26 @@ fn candidate(config: &Config, fields: &[Field], level: &str) -> Result<Config> {
         (1..=100).contains(&updated.video.jitter_buffer_ms),
         "Jitter hold must be 1-100 ms"
     );
+    if let Some(room_field) = fields.get(7) {
+        let room = room_field.value.trim();
+        anyhow::ensure!(
+            room.chars().count() <= 64,
+            "Room name must be at most 64 characters"
+        );
+        updated.network.room_name = room.to_owned();
+    }
+    if let Some(prefix_field) = fields.get(8) {
+        let prefix: u8 = prefix_field
+            .value
+            .trim()
+            .parse()
+            .context("Enter 23 (/23) or 24 (/24) for subnet prefix")?;
+        anyhow::ensure!(
+            matches!(prefix, 23 | 24),
+            "Discovery subnet prefix must be 23 (/23) or 24 (/24)"
+        );
+        updated.network.discovery_prefix_len = prefix;
+    }
     level.clone_into(&mut updated.app.log_level);
     // Shared validation checks port collisions, repair bounds and existing invariants.
     updated.apply_saved(&overlay(&updated.clone()))?;
@@ -515,11 +548,15 @@ mod tests {
         edited[4].value = "0".into();
         edited[5].value = "50".into();
         edited[6].value = "100".into();
+        edited[7].value = "A505".into();
+        edited[8].value = "23".into();
         let updated = candidate(&config, &edited, "debug").unwrap();
         config.apply_saved(&overlay(&updated)).unwrap();
         assert_eq!(config.network.teacher_ip, Ipv4Addr::new(192, 168, 50, 94));
         // "Only this address" is saved and read back.
         assert!(!config.network.teacher_discovery);
+        assert_eq!(config.network.room_name, "A505");
+        assert_eq!(config.network.discovery_prefix_len, 23);
         edited[4].value = "yes".into();
         assert!(candidate(&config, &edited, "info").is_err());
         assert_eq!(config.video.jitter_buffer_ms, 50);

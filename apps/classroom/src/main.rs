@@ -212,6 +212,8 @@ struct Cli {
     log_file: Option<PathBuf>,
     #[arg(long)]
     teacher_ip: Option<Ipv4Addr>,
+    #[arg(long, value_name = "NAME", help = "Custom classroom room name (e.g. A505); Teacher accepts only matching Students")]
+    room: Option<String>,
     #[arg(long)]
     bind_ip: Option<String>,
     #[arg(long = "interface")]
@@ -624,7 +626,18 @@ async fn run(
         return Ok(());
     }
 
+    if let Some(room) = cli.room.as_deref() {
+        config.network.room_name = room.trim().to_owned();
+    } else if config.network.room_name.trim().is_empty() {
+        if let Some(room) = read_windows_registry_room_name() {
+            config.network.room_name = room;
+        }
+    }
     security::install(&config)?;
+    control_transport::install_room_name(&config.network.room_name);
+    if !config.network.room_name.is_empty() {
+        info!(room = %config.network.room_name, "classroom room filter active");
+    }
     let role = choose_role(&config.app.role)?;
     match role {
         Role::Teacher => {
@@ -1090,6 +1103,39 @@ fn log_startup(adapter: &SelectedAdapter, config_path: Option<&std::path::Path>)
         config = %config_path.map_or_else(|| "embedded defaults".to_owned(), |path| path.display().to_string()),
         "selected active network adapter"
     );
+}
+
+#[cfg(windows)]
+fn read_windows_registry_room_name() -> Option<String> {
+    for key in [
+        r"HKLM\SOFTWARE\Policies\Classroom",
+        r"HKLM\SOFTWARE\Classroom\Student",
+    ] {
+        let Ok(output) = std::process::Command::new("reg")
+            .args(["query", key, "/v", "RoomName"])
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        for line in text.lines() {
+            if let Some(idx) = line.find("REG_SZ") {
+                let value = line[idx + "REG_SZ".len()..].trim();
+                if !value.is_empty() {
+                    return Some(value.chars().take(64).collect());
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn read_windows_registry_room_name() -> Option<String> {
+    None
 }
 
 fn choose_role(configured: &str) -> Result<Role> {
@@ -2293,7 +2339,8 @@ async fn run_student_media(
         config.network.teacher_ip,
         config.network.teacher_ip_mode == "explicit",
         config.network.teacher_discovery && !teacher_ip.is_loopback(),
-    );
+    )
+    .with_prefix_len(config.network.discovery_prefix_len);
     let started = Instant::now();
     let ends = share_seconds.map(|seconds| started + Duration::from_secs(seconds));
     'agent: loop {

@@ -111,16 +111,57 @@ pub fn candidates(
 /// ascending. Empty for loopback and link-local addresses.
 #[must_use]
 pub fn subnet_hosts(local: Ipv4Addr) -> Vec<Ipv4Addr> {
+    subnet_hosts_prefix(local, 24)
+}
+
+/// Every host of the Student's `/24` (253 peers) or `/23` (509 peers, for
+/// 200+ PC classrooms spanning two adjacent `/24` blocks), excluding `local`.
+/// Prioritizes `.200` of `local`'s own `/24`, then `.200` of the sibling `/24`
+/// (in `/23` mode), then the rest of own `/24`, then the sibling `/24`.
+#[must_use]
+pub fn subnet_hosts_prefix(local: Ipv4Addr, prefix_len: u8) -> Vec<Ipv4Addr> {
     if local.is_loopback() || local.is_link_local() || local.is_unspecified() {
         return Vec::new();
     }
     let o = local.octets();
-    let mut hosts: Vec<Ipv4Addr> = (1..=254u8)
-        .filter(|last| *last != o[3] && *last != 200)
-        .map(|last| Ipv4Addr::new(o[0], o[1], o[2], last))
-        .collect();
-    if o[3] != 200 {
-        hosts.insert(0, Ipv4Addr::new(o[0], o[1], o[2], 200));
+    let mut hosts = Vec::with_capacity(if prefix_len <= 23 { 510 } else { 254 });
+    let mut push = |ip: Ipv4Addr| {
+        if ip != local {
+            hosts.push(ip);
+        }
+    };
+    if prefix_len <= 23 {
+        let even_third = o[2] & !1;
+        let odd_third = even_third | 1;
+        let sibling_third = o[2] ^ 1;
+        push(Ipv4Addr::new(o[0], o[1], o[2], 200));
+        push(Ipv4Addr::new(o[0], o[1], sibling_third, 200));
+        // Own /24 half first
+        for last in 0..=255u8 {
+            if last == 200 || (o[2] == even_third && last == 0) || (o[2] == odd_third && last == 255)
+            {
+                continue;
+            }
+            push(Ipv4Addr::new(o[0], o[1], o[2], last));
+        }
+        // Sibling /24 half of the /23 block
+        for last in 0..=255u8 {
+            if last == 200
+                || (sibling_third == even_third && last == 0)
+                || (sibling_third == odd_third && last == 255)
+            {
+                continue;
+            }
+            push(Ipv4Addr::new(o[0], o[1], sibling_third, last));
+        }
+    } else {
+        push(Ipv4Addr::new(o[0], o[1], o[2], 200));
+        for last in 1..=254u8 {
+            if last == 200 {
+                continue;
+            }
+            push(Ipv4Addr::new(o[0], o[1], o[2], last));
+        }
     }
     hosts
 }
@@ -244,6 +285,7 @@ pub struct Finder {
     configured: Ipv4Addr,
     explicit: bool,
     discovery: bool,
+    prefix_len: u8,
     failing_since: Option<Instant>,
     last_check: Option<Instant>,
     last_scan: Option<Instant>,
@@ -267,11 +309,18 @@ impl Finder {
             configured,
             explicit,
             discovery,
+            prefix_len: 23,
             failing_since: None,
             last_check: None,
             last_scan: None,
             attempt: 0,
         }
+    }
+
+    #[must_use]
+    pub fn with_prefix_len(mut self, prefix_len: u8) -> Self {
+        self.prefix_len = if prefix_len == 24 { 24 } else { 23 };
+        self
     }
 
     /// The Teacher answered: forget the failures.
@@ -336,7 +385,7 @@ impl Finder {
             && self.last_scan.is_none_or(|t| t.elapsed() >= SCAN_EVERY);
         if scan_due {
             self.last_scan = Some(Instant::now());
-            let hosts: Vec<Ipv4Addr> = subnet_hosts(self.local)
+            let hosts: Vec<Ipv4Addr> = subnet_hosts_prefix(self.local, self.prefix_len)
                 .into_iter()
                 .filter(|ip| *ip != self.current && !known.contains(ip))
                 .collect();
@@ -628,6 +677,20 @@ mod tests {
         assert!(subnet_hosts(ip("169.254.3.4")).is_empty());
         // The Teacher's own .200 machine scanning does not list itself.
         assert!(!subnet_hosts(ip("10.0.51.200")).contains(&ip("10.0.51.200")));
+    }
+
+    #[test]
+    fn slash_23_scan_covers_both_halves_for_200_plus_rooms() {
+        // 10.0.54.0/23 covers 10.0.54.1..=10.0.55.254 (510 usable hosts -> 509 peers).
+        let hosts = subnet_hosts_prefix(ip("10.0.55.11"), 23);
+        assert_eq!(hosts.len(), 509);
+        assert_eq!(hosts[0], ip("10.0.55.200")); // own /24 .200 first
+        assert_eq!(hosts[1], ip("10.0.54.200")); // sibling /24 .200 second
+        assert!(!hosts.contains(&ip("10.0.55.11"))); // excludes self
+        assert!(!hosts.contains(&ip("10.0.54.0"))); // excludes /23 network addr
+        assert!(!hosts.contains(&ip("10.0.55.255"))); // excludes /23 broadcast addr
+        assert!(hosts.contains(&ip("10.0.54.255"))); // valid host inside /23
+        assert!(hosts.contains(&ip("10.0.55.0"))); // valid host inside /23
     }
 
     #[test]
