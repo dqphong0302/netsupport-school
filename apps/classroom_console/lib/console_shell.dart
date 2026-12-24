@@ -129,6 +129,9 @@ extension _ConsoleShell on _ConsoleState {
       selected.clear();
     });
     agent.savePreferences({'active_room': activeRoom});
+    if (agent.connected) {
+      agent.request('room_set', input: {'room': activeRoom});
+    }
   }
 
   Future<void> openKnownMachines() async {
@@ -934,6 +937,30 @@ extension _ConsoleShell on _ConsoleState {
               : null,
         ),
         ToolEntry(
+          'Trình hướng dẫn buổi học…',
+          onPressed: agent.connected
+              ? () => showDialog<void>(
+                    context: context,
+                    builder: (_) => ClassWizardDialog(
+                      onStart: (plan) => agent.request(
+                        'lesson_set',
+                        input: {
+                          'lesson': {
+                            'title': plan.title,
+                            'teacher': plan.teacherName,
+                            'objectives': plan.steps.map((e) => e.title).join(', '),
+                          },
+                        },
+                      ),
+                    ),
+                  )
+              : null,
+        ),
+        ToolEntry(
+          'Quản lý phòng máy (200 máy)…',
+          onPressed: () => showRoomManagementDialog(context, agent.students),
+        ),
+        ToolEntry(
           'Kết thúc bài học',
           onPressed: currentLesson(agent) == null
               ? null
@@ -1275,6 +1302,35 @@ extension _ConsoleShell on _ConsoleState {
             );
     } else if (mode == ShellMode.device) {
       content = HardwareControlWindow(agent: agent);
+    } else if (mode == ShellMode.print) {
+      content = PrintModePane(
+        agent: agent,
+        studentIds: toolRecipients,
+        audience: audienceText,
+      );
+    } else if (mode == ShellMode.audio) {
+      content = AudioModePane(
+        agent: agent,
+        studentIds: toolRecipients,
+        audience: audienceText,
+      );
+    } else if (mode == ShellMode.survey) {
+      content = SurveyModePane(
+        agent: agent,
+        studentIds: toolRecipients,
+        audience: audienceText,
+      );
+    } else if (mode == ShellMode.qa) {
+      content = QaExamModePane(
+        agent: agent,
+        studentIds: toolRecipients,
+        audience: audienceText,
+      );
+    } else if (mode == ShellMode.tech) {
+      content = TechConsoleModePane(
+        agent: agent,
+        rows: s.rows,
+      );
     } else if (mode == ShellMode.normal) {
       final icons = StudentIconView(
         rows: s.rows,

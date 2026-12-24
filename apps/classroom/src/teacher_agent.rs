@@ -1459,6 +1459,16 @@ pub(super) fn run(
                                 "Could not send Wake-on-LAN packets"
                             })
                     }
+                    "room_set" => {
+                        let room = command.input["room"]
+                            .as_str()
+                            .unwrap_or("")
+                            .trim()
+                            .to_owned();
+                        control_transport::install_room_name(&room);
+                        info!(room = %room, "Teacher active room updated via console");
+                        Ok(())
+                    }
                     "lesson_set" => tools_hub
                         .set_lesson(command.input.get("lesson").filter(|v| !v.is_null()))
                         .map_err(|e| {
@@ -1495,7 +1505,14 @@ pub(super) fn run(
                     | "tool_policy"
                     | "tool_vscode_policy"
                     | "tool_app_policy"
-                    | "tool_copilot_policy" => {
+                    | "tool_copilot_policy"
+                    | "tool_audio_policy"
+                    | "tool_print_policy"
+                    | "tool_optical_policy"
+                    | "tool_tech_inventory"
+                    | "tool_multi_cmd"
+                    | "tool_survey"
+                    | "tool_exam" => {
                         if command.action == "tool_update"
                             && (session.is_some() || observe.is_some())
                         {
@@ -1597,6 +1614,20 @@ pub(super) fn run(
                                 "app_policy"
                             } else if command.action == "tool_copilot_policy" {
                                 "copilot_policy"
+                            } else if command.action == "tool_audio_policy" {
+                                "audio_policy"
+                            } else if command.action == "tool_print_policy" {
+                                "print_policy"
+                            } else if command.action == "tool_optical_policy" {
+                                "optical_policy"
+                            } else if command.action == "tool_tech_inventory" {
+                                "tech_inventory"
+                            } else if command.action == "tool_multi_cmd" {
+                                "multi_cmd"
+                            } else if command.action == "tool_survey" {
+                                "survey"
+                            } else if command.action == "tool_exam" {
+                                "exam"
                             } else if command.action == "tool_chat" {
                                 "chat"
                             } else if command.action == "tool_register" {

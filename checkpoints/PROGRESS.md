@@ -6063,3 +6063,23 @@ before the first presentation frame.
 - Verified: `protocol`, `classroom-config`, `control-transport`, `teacher_discovery`,
   `student_settings`, and Windows cross-check all pass; rebuilding paired Windows
   x64 release + MSIs on `phong-laptop`.
+
+## 2026-12-24 — End-to-end NetSupport School mode integration & deployable Windows release
+
+- Wired all 10 NetSupport School modes into `ShellModeBar` (`normal`, `monitor`,
+  `web`, `application`, `device`, `print`, `audio`, `survey`, `qa`, `tech`) with
+  scrollable mode bar and live panes (`apps/classroom_console/lib/class/suite_panes.dart`).
+- Wired **Class Wizard** (`Trình hướng dẫn buổi học…`), **Room Management (200 máy)**,
+  and live `room_set` IPC (updating Teacher room filter + subnet knocker at runtime)
+  into `console_shell.dart` and `teacher_agent.rs`.
+- Added real Student OS handlers in `apps/classroom/src/classroom_tools/suite_jobs.rs`:
+  - `audio_policy`: real system mute/unmute (Windows CoreAudio `IAudioEndpointVolume`
+    via PowerShell COM / macOS `osascript`).
+  - `print_policy`: real Windows Print Spooler suspend/resume jobs.
+  - `optical_policy`: real Windows CD/DVD `cdrom` service block/unblock.
+  - `tech_inventory`: live `sysinfo` hardware/OS + room inventory.
+  - `multi_cmd`: bounded non-interactive multi-host command execution.
+  - `survey` / `exam`: native interactive prompt with Student reply enabled.
+- Lifted `classroom_tools` recipient cap from 64 to 256 for 200-PC rooms.
+- Verified: Rust tests + Windows cross-check + Flutter analyze (0 issues) +
+  Flutter test suite pass. Final deployable build & verification queued on `phong-laptop`.

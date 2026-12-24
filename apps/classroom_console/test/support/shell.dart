@@ -27,7 +27,8 @@ Future<void> tapMenuItem(WidgetTester tester, String label) async {
 
 /// Closes open menus by clicking the empty lower part of the mode bar.
 Future<void> closeMenus(WidgetTester tester) async {
-  await tester.tapAt(const Offset(8, 400));
+  final height = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+  await tester.tapAt(Offset(8, height - 10));
   await tester.pumpAndSettle();
 }
 
