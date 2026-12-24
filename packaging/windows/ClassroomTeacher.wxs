@@ -11,10 +11,12 @@
     <Property Id="ARPPRODUCTICON" Value="TeacherIcon.ico" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="Classroom Teacher">
-        <Files Include="$(var.TeacherBundleDir)\**" />
-      </Directory>
+      <Directory Id="INSTALLFOLDER" Name="Classroom Teacher" />
     </StandardDirectory>
+
+    <ComponentGroup Id="TeacherBundleFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.TeacherBundleDir)\**" />
+    </ComponentGroup>
 
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="ApplicationProgramsFolder" Name="Classroom">
@@ -50,6 +52,7 @@
     </InstallExecuteSequence>
 
     <Feature Id="MainFeature" Title="Classroom Teacher Console" Level="1">
+      <ComponentGroupRef Id="TeacherBundleFiles" />
       <ComponentRef Id="TeacherShortcut" />
     </Feature>
   </Package>
