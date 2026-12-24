@@ -1,5 +1,4 @@
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Classroom Teacher Console"
            Manufacturer="Classroom Open Source"
            Version="1.2.0.0"
@@ -31,6 +30,24 @@
         </Component>
       </Directory>
     </StandardDirectory>
+
+    <CustomAction Id="AddTeacherFirewallRule"
+                  Directory="System64Folder"
+                  ExeCommand='netsh.exe advfirewall firewall add rule name="Classroom Teacher Agent" dir=in action=allow program="[INSTALLFOLDER]ClassroomAgent.exe" enable=yes profile=domain,private'
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+    <CustomAction Id="RemoveTeacherFirewallRule"
+                  Directory="System64Folder"
+                  ExeCommand='netsh.exe advfirewall firewall delete rule name="Classroom Teacher Agent"'
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="AddTeacherFirewallRule" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="RemoveTeacherFirewallRule" Before="RemoveFiles" Condition='REMOVE="ALL"' />
+    </InstallExecuteSequence>
 
     <Feature Id="MainFeature" Title="Classroom Teacher Console" Level="1">
       <ComponentRef Id="TeacherShortcut" />

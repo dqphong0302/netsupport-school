@@ -14,15 +14,11 @@ if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
 }
 New-Item -ItemType Directory -Force $OutputDir | Out-Null
 
-# Ensure Firewall extension is available (ignore error if already installed)
-& wix extension add -g WixToolset.Firewall.wixext 2>$null | Out-Null
-
 $studentMsi = Join-Path $OutputDir 'ClassroomStudent-x64.msi'
 $teacherMsi = Join-Path $OutputDir 'ClassroomTeacher-x64.msi'
 
 Write-Host "Building $studentMsi ..."
 & wix build "$pkgDir\ClassroomStudent.wxs" `
-  -ext WixToolset.Firewall.wixext `
   -arch x64 `
   -d "BinDir=$binDir" `
   -d "PackagingDir=$pkgDir" `
@@ -31,7 +27,6 @@ if ($LASTEXITCODE -ne 0) { throw 'ClassroomStudent.msi build failed' }
 
 Write-Host "Building $teacherMsi ..."
 & wix build "$pkgDir\ClassroomTeacher.wxs" `
-  -ext WixToolset.Firewall.wixext `
   -arch x64 `
   -d "TeacherBundleDir=$BundleDir" `
   -d "PackagingDir=$pkgDir" `
