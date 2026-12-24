@@ -4097,6 +4097,8 @@ mod monitoring_badge_tests {
         restored.persist().unwrap();
         r.load(&profile).unwrap();
         assert!(!r.enabled);
+        drop(r);
+        drop(restored);
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -470,6 +470,7 @@ mod tests {
         guard.tick();
         drop(state);
         guard.keepalive();
+        drop(guard);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -490,6 +491,8 @@ mod tests {
         assert_eq!(again.mode(), "open");
         assert!(saved_policy(&dir).is_none());
         assert!(log.lock().unwrap().contains(&"apply block_all".to_string()));
+        drop(again);
+        drop(guard);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -523,6 +526,8 @@ mod tests {
         guard.state.lock().unwrap().applied_day = today - 1;
         guard.tick();
         assert_eq!(guard.mode(), "open");
+        drop(next);
+        drop(guard);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -563,6 +568,8 @@ mod tests {
         assert_eq!(log.lock().unwrap().as_slice(), ["clear"]);
         let unsupported = Guard::new(&dir, vec![], false);
         assert!(unsupported.apply(policy(Mode::BlockAll, &[], 60)).is_err());
+        drop(unsupported);
+        drop(guard);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
