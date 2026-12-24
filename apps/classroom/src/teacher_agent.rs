@@ -1510,9 +1510,7 @@ pub(super) fn run(
                     | "tool_print_policy"
                     | "tool_optical_policy"
                     | "tool_tech_inventory"
-                    | "tool_multi_cmd"
-                    | "tool_survey"
-                    | "tool_exam" => {
+                    | "tool_multi_cmd" => {
                         if command.action == "tool_update"
                             && (session.is_some() || observe.is_some())
                         {
@@ -1624,10 +1622,6 @@ pub(super) fn run(
                                 "tech_inventory"
                             } else if command.action == "tool_multi_cmd" {
                                 "multi_cmd"
-                            } else if command.action == "tool_survey" {
-                                "survey"
-                            } else if command.action == "tool_exam" {
-                                "exam"
                             } else if command.action == "tool_chat" {
                                 "chat"
                             } else if command.action == "tool_register" {

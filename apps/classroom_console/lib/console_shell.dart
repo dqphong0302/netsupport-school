@@ -1314,18 +1314,6 @@ extension _ConsoleShell on _ConsoleState {
         studentIds: toolRecipients,
         audience: audienceText,
       );
-    } else if (mode == ShellMode.survey) {
-      content = SurveyModePane(
-        agent: agent,
-        studentIds: toolRecipients,
-        audience: audienceText,
-      );
-    } else if (mode == ShellMode.qa) {
-      content = QaExamModePane(
-        agent: agent,
-        studentIds: toolRecipients,
-        audience: audienceText,
-      );
     } else if (mode == ShellMode.tech) {
       content = TechConsoleModePane(
         agent: agent,

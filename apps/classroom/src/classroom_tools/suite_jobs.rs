@@ -15,11 +15,6 @@ const MAX_CMD_OUTPUT_BYTES: usize = 16 * 1024;
 pub(super) fn run(p: ToolPacket, inbox: Arc<Inbox>) {
     let action = p.action.clone();
     match action.as_str() {
-        "survey" | "exam" => {
-            let mut prompt = p;
-            prompt.allow_reply = true;
-            inbox.messages.lock().unwrap().push_back(prompt);
-        }
         "tech_inventory" => {
             thread::spawn(move || {
                 let inv = crate::tech_monitoring::HardwareInventory::collect_local();

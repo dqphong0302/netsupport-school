@@ -1000,12 +1000,10 @@ impl Hub {
                 | "optical_policy"
                 | "tech_inventory"
                 | "multi_cmd"
-                | "survey"
-                | "exam"
         ) {
             p.text = input.to_string();
             p.name = action.into();
-            p.allow_reply = matches!(action, "survey" | "exam");
+            p.allow_reply = false;
             None
         } else {
             input["text"]
@@ -2715,9 +2713,7 @@ pub fn student(
                             | "print_policy"
                             | "optical_policy"
                             | "tech_inventory"
-                            | "multi_cmd"
-                            | "survey"
-                            | "exam" => suite_jobs::run(p, Arc::clone(&inbox)),
+                            | "multi_cmd" => suite_jobs::run(p, Arc::clone(&inbox)),
                             "policy" => {
                                 let (guard, inbox) = (Arc::clone(&guard), Arc::clone(&inbox));
                                 thread::spawn(move || {

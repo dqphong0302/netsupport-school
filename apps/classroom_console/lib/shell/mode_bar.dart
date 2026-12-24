@@ -12,8 +12,6 @@ enum ShellMode {
   device('mode_device', 'Thiết bị'),
   print('mode_print', 'Quản lý in'),
   audio('mode_audio', 'Âm thanh'),
-  survey('mode_survey', 'Khảo sát'),
-  qa('mode_qa', 'Hỏi đáp & Thi'),
   tech('mode_typing', 'Kỹ thuật & Giám sát');
 
   const ShellMode(this.icon, this.label);
