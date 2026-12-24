@@ -6006,3 +6006,16 @@ before the first presentation frame.
   `SurveyResultsView` widget.
 - Verified: 200-student concurrent submission + 10% mid-exam disconnect/resume
   Rust test + `assessment_test.dart` pass.
+
+## 2026-12-24 — M6: Print management, optical blocking, opt-in keyboard monitor & Tech Console
+
+- Added `apps/classroom/src/tech_monitoring.rs`: `PrintPolicy` +
+  `evaluate_print_job` (block printing, blocked printers, per-student page limit,
+  teacher approval hold), `ExtendedDevicePolicy` (USB/optical CD-DVD/camera/mic),
+  opt-in privacy-safe `KeyboardMonitor` (defaults OFF, skips password fields,
+  target-word match, bounded alert buffer with retention expiry, visible indicator
+  flag), local `HardwareInventory` collector via `sysinfo`, and
+  `MultiHostCommandBatch` tracker.
+- Added `apps/classroom_console/lib/class/tech_console.dart` (`TechConsoleView`
+  virtualized inventory list + multi-machine remote command dispatcher).
+- Verified: `tech_monitoring` Rust tests (3/3) + `tech_console_test.dart` pass.

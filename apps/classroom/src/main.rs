@@ -91,6 +91,7 @@ mod teacher_agent;
 mod teacher_dashboard;
 mod teacher_discovery;
 mod teacher_repair;
+mod tech_monitoring;
 mod text_editor;
 mod udp_ingress;
 mod udp_sender;
