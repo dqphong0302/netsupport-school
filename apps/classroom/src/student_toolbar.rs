@@ -194,6 +194,24 @@ fn summary(content: &Value, now_ms: u64) -> String {
             format!("{left} min left")
         });
     }
+    if let Some(web) = content["web_status"].as_str().filter(|s| !s.is_empty() && *s != "open") {
+        parts.push(format!("Web: {web}"));
+    }
+    if let Some(app) = content["app_status"].as_str().filter(|s| !s.is_empty() && *s != "open") {
+        parts.push(format!("Apps: {app}"));
+    }
+    if content["print_blocked"].as_bool() == Some(true) {
+        parts.push("Print: blocked".into());
+    }
+    if content["audio_muted"].as_bool() == Some(true) {
+        parts.push("Audio: muted".into());
+    }
+    if let Some(res) = content["resources_count"].as_u64().filter(|n| *n > 0) {
+        parts.push(format!("Resources: {res}"));
+    }
+    if let Some(work) = content["active_work"].as_str().filter(|s| !s.is_empty()) {
+        parts.push(format!("Work: {work}"));
+    }
     parts.join("  ·  ")
 }
 
@@ -216,5 +234,25 @@ mod tests {
             "Networks  ·  Ms Lan  ·  Lesson time is over"
         );
         assert_eq!(summary(&json!({"stars":2}), 0), "");
+    }
+
+    #[test]
+    fn summary_shows_policy_resources_and_work_indicators() {
+        let state = json!({
+            "title": "Lab 1",
+            "web_status": "blocked",
+            "app_status": "limited",
+            "print_blocked": true,
+            "audio_muted": true,
+            "resources_count": 3,
+            "active_work": "Quiz 1"
+        });
+        let text = summary(&state, 0);
+        assert!(text.contains("Web: blocked"));
+        assert!(text.contains("Apps: limited"));
+        assert!(text.contains("Print: blocked"));
+        assert!(text.contains("Audio: muted"));
+        assert!(text.contains("Resources: 3"));
+        assert!(text.contains("Work: Quiz 1"));
     }
 }

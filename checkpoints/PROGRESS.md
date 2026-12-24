@@ -5966,3 +5966,15 @@ before the first presentation frame.
   password hashing (`lib/class/room_management.dart`).
 - Verified: `classroom-crypto` tests + `rolling_update_test.dart` +
   `room_management_test.dart` pass. MSI compilation queued for `phong-laptop`.
+
+## 2026-12-24 — M3: Classroom workflow, rule timers, Class Wizard, i18n, full Student toolbar
+
+- Added `apps/classroom_console/lib/class/classroom_workflow.dart`: block rule
+  expiration presets (`RuleDuration`: 30/60/90/120 min, end of day, until removed),
+  `TeacherProfile` (group leaders, custom user tools, favorite folders, recent
+  files, SafeSearch toggle, `vi`/`en` locale, confirmation bypass preference),
+  multi-step `LessonPlan` with `EndOfLessonAction`, `StudentResource`, Markdown
+  chat transcript export, SafeSearch mappings, and `ClassWizardDialog`.
+- Enriched `apps/classroom/src/student_toolbar.rs` to surface web/app/print/audio
+  policy states, student resource counts, and active work/assessment labels.
+- Verified: `student_toolbar` Rust tests + `classroom_workflow_test.dart` pass.
