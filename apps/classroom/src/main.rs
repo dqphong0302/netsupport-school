@@ -2332,6 +2332,8 @@ async fn run_student_media(
     // were built with only changes by restarting, which is what happens when
     // a different, verified Teacher turns up.
     let (knocks, _knock_listener) = teacher_discovery::listen(config.network.control_port);
+    let detected_prefix = platform::prefix_len_for(local_ip);
+    let scan_prefix = detected_prefix.min(config.network.discovery_prefix_len);
     let mut finder = teacher_discovery::Finder::new(
         local_ip,
         config.network.control_port,
@@ -2340,7 +2342,7 @@ async fn run_student_media(
         config.network.teacher_ip_mode == "explicit",
         config.network.teacher_discovery && !teacher_ip.is_loopback(),
     )
-    .with_prefix_len(config.network.discovery_prefix_len);
+    .with_prefix_len(scan_prefix);
     let started = Instant::now();
     let ends = share_seconds.map(|seconds| started + Duration::from_secs(seconds));
     'agent: loop {

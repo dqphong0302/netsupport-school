@@ -80,6 +80,20 @@ pub fn discover_adapters() -> Vec<AdapterCandidate> {
         .collect()
 }
 
+/// Returns the OS IPv4 prefix length (e.g. 24, 23, 22, 20) for the interface
+/// owning `address`, or `24` if no matching interface is found.
+#[must_use]
+pub fn prefix_len_for(address: Ipv4Addr) -> u8 {
+    for interface in get_interfaces() {
+        for net in &interface.ipv4 {
+            if net.addr() == address {
+                return net.prefix_len();
+            }
+        }
+    }
+    24
+}
+
 /// Selects an active adapter from the operating-system snapshot.
 ///
 /// # Errors

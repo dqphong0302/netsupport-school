@@ -114,53 +114,50 @@ pub fn subnet_hosts(local: Ipv4Addr) -> Vec<Ipv4Addr> {
     subnet_hosts_prefix(local, 24)
 }
 
-/// Every host of the Student's `/24` (253 peers) or `/23` (509 peers, for
-/// 200+ PC classrooms spanning two adjacent `/24` blocks), excluding `local`.
-/// Prioritizes `.200` of `local`'s own `/24`, then `.200` of the sibling `/24`
-/// (in `/23` mode), then the rest of own `/24`, then the sibling `/24`.
+/// Every host of the network enclosing `local` with CIDR `prefix_len` (clamped
+/// to `22..=30`, so `/24` = 253 peers, `/23` = 509 peers, `/22` or broader =
+/// 1021 peers), excluding `local`, network address, and broadcast address.
+/// Prioritizes `.200` of `local`'s own `/24`, then `.200` of sibling `/24`s.
 #[must_use]
 pub fn subnet_hosts_prefix(local: Ipv4Addr, prefix_len: u8) -> Vec<Ipv4Addr> {
     if local.is_loopback() || local.is_link_local() || local.is_unspecified() {
         return Vec::new();
     }
+    let prefix = prefix_len.clamp(22, 30);
+    let mask = u32::MAX.checked_shl(u32::from(32 - prefix)).unwrap_or(0);
+    let local_u32 = u32::from(local);
+    let net = local_u32 & mask;
+    let bcast = net | !mask;
+    let total = (bcast.saturating_sub(net)).saturating_sub(1) as usize;
+    let mut hosts = Vec::with_capacity(total);
     let o = local.octets();
-    let mut hosts = Vec::with_capacity(if prefix_len <= 23 { 510 } else { 254 });
     let mut push = |ip: Ipv4Addr| {
         if ip != local {
-            hosts.push(ip);
+            let v = u32::from(ip);
+            if v > net && v < bcast && !hosts.contains(&ip) {
+                hosts.push(ip);
+            }
         }
     };
-    if prefix_len <= 23 {
-        let even_third = o[2] & !1;
-        let odd_third = even_third | 1;
-        let sibling_third = o[2] ^ 1;
-        push(Ipv4Addr::new(o[0], o[1], o[2], 200));
-        push(Ipv4Addr::new(o[0], o[1], sibling_third, 200));
-        // Own /24 half first
-        for last in 0..=255u8 {
-            if last == 200 || (o[2] == even_third && last == 0) || (o[2] == odd_third && last == 255)
-            {
-                continue;
-            }
-            push(Ipv4Addr::new(o[0], o[1], o[2], last));
+    // Prioritize .200 in own /24 first, then .200 in sibling /24s inside the subnet.
+    push(Ipv4Addr::new(o[0], o[1], o[2], 200));
+    let first_third = ((net >> 8) & 0xff) as u8;
+    let last_third = ((bcast >> 8) & 0xff) as u8;
+    for third in first_third..=last_third {
+        if third != o[2] {
+            push(Ipv4Addr::new(o[0], o[1], third, 200));
         }
-        // Sibling /24 half of the /23 block
+    }
+    // Own /24 half next, then remaining /24s in the subnet.
+    let mut thirds: Vec<u8> = (first_third..=last_third).collect();
+    thirds.sort_by_key(|&t| u8::from(t != o[2]));
+    for third in thirds {
         for last in 0..=255u8 {
-            if last == 200
-                || (sibling_third == even_third && last == 0)
-                || (sibling_third == odd_third && last == 255)
-            {
-                continue;
+            let ip = Ipv4Addr::new(o[0], o[1], third, last);
+            let v = u32::from(ip);
+            if ip != local && last != 200 && v > net && v < bcast {
+                hosts.push(ip);
             }
-            push(Ipv4Addr::new(o[0], o[1], sibling_third, last));
-        }
-    } else {
-        push(Ipv4Addr::new(o[0], o[1], o[2], 200));
-        for last in 1..=254u8 {
-            if last == 200 {
-                continue;
-            }
-            push(Ipv4Addr::new(o[0], o[1], o[2], last));
         }
     }
     hosts
@@ -173,11 +170,35 @@ fn knock_packet(control_port: u16) -> [u8; PACKET_LEN] {
     packet
 }
 
+fn knock_packet_for_room(control_port: u16, room_name: &str) -> Vec<u8> {
+    let room = room_name.trim();
+    let mut packet = Vec::with_capacity(PACKET_LEN + room.len().min(64));
+    packet.extend_from_slice(&knock_packet(control_port));
+    if !room.is_empty() {
+        let bytes = room.as_bytes();
+        packet.extend_from_slice(&bytes[..bytes.len().min(64)]);
+    }
+    packet
+}
+
 /// The control port a valid knock announces.
 #[must_use]
 pub fn parse_knock(packet: &[u8]) -> Option<u16> {
-    (packet.len() == PACKET_LEN && packet.starts_with(MAGIC))
-        .then(|| u16::from_be_bytes([packet[MAGIC.len()], packet[MAGIC.len() + 1]]))
+    parse_knock_with_room(packet).map(|(port, _)| port)
+}
+
+/// The control port and optional room name a valid knock announces.
+#[must_use]
+pub fn parse_knock_with_room(packet: &[u8]) -> Option<(u16, String)> {
+    if packet.len() < PACKET_LEN || packet.len() > PACKET_LEN + 64 || !packet.starts_with(MAGIC) {
+        return None;
+    }
+    let port = u16::from_be_bytes([packet[MAGIC.len()], packet[MAGIC.len() + 1]]);
+    let room = std::str::from_utf8(&packet[PACKET_LEN..])
+        .ok()?
+        .trim()
+        .to_owned();
+    Some((port, room))
 }
 
 // ---------------------------------------------------------------- probing
@@ -319,7 +340,7 @@ impl Finder {
 
     #[must_use]
     pub fn with_prefix_len(mut self, prefix_len: u8) -> Self {
-        self.prefix_len = if prefix_len == 24 { 24 } else { 23 };
+        self.prefix_len = prefix_len.clamp(22, 30);
         self
     }
 
@@ -474,7 +495,7 @@ pub fn listen(control_port: u16) -> (Knocks, Option<Listener>) {
     let spawned = std::thread::Builder::new()
         .name("teacher-knock-listener".into())
         .spawn(move || {
-            let mut buffer = [0u8; 64];
+            let mut buffer = [0u8; 128];
             while !thread_stop.load(Ordering::Acquire) {
                 let Ok((length, from)) = socket.recv_from(&mut buffer) else {
                     continue;
@@ -482,7 +503,17 @@ pub fn listen(control_port: u16) -> (Knocks, Option<Listener>) {
                 let std::net::SocketAddr::V4(from) = from else {
                     continue;
                 };
-                if parse_knock(&buffer[..length]) == Some(control_port) {
+                if let Some((port, teacher_room)) = parse_knock_with_room(&buffer[..length]) {
+                    if port != control_port {
+                        continue;
+                    }
+                    let my_room = control_transport::current_room_name();
+                    if !teacher_room.is_empty()
+                        && !my_room.is_empty()
+                        && !teacher_room.eq_ignore_ascii_case(&my_room)
+                    {
+                        continue;
+                    }
                     sink.push(*from.ip());
                 }
             }
@@ -525,6 +556,8 @@ pub fn spawn_knocker(
     let doc = store.doc("knock", "students");
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = Arc::clone(&stop);
+    let prefix_len = platform::prefix_len_for(bind_ip);
+    let subnet_targets = subnet_hosts_prefix(bind_ip, prefix_len);
     std::thread::Builder::new()
         .name("teacher-knocker".into())
         .spawn(move || {
@@ -536,7 +569,6 @@ pub fn spawn_knocker(
                 .into_iter()
                 .filter_map(|(ip, at)| ip.parse().ok().map(|ip| (ip, at)))
                 .collect();
-            let packet = knock_packet(control_port);
             let steps = [1u64, 2, 4, 8, 16];
             let mut step = 0usize;
             let mut next_knock = Instant::now();
@@ -563,8 +595,16 @@ pub fn spawn_knocker(
                     let wait = steps.get(step).copied().unwrap_or(30);
                     step += 1;
                     next_knock = Instant::now() + Duration::from_secs(wait);
+                    let room = control_transport::current_room_name();
+                    let packet = knock_packet_for_room(control_port, &room);
                     let mut sent = 0;
-                    for ip in seen.keys().filter(|ip| !online.contains(ip)) {
+                    // Knock both remembered Students and the Teacher's active subnet
+                    // (/24, /23, or /22) so new Students in the same room join immediately.
+                    for ip in seen
+                        .keys()
+                        .chain(subnet_targets.iter())
+                        .filter(|ip| !online.contains(ip))
+                    {
                         if socket
                             .send_to(&packet, SocketAddrV4::new(*ip, port))
                             .is_ok()
@@ -573,7 +613,12 @@ pub fn spawn_knocker(
                         }
                     }
                     if sent > 0 {
-                        info!(sent, "knocked on Students that are not connected");
+                        info!(
+                            sent,
+                            prefix_len,
+                            room = %room,
+                            "knocked on Teacher subnet and remembered Students"
+                        );
                     }
                 }
                 if dirty && last_saved.elapsed() >= Duration::from_secs(10) {
@@ -696,6 +741,10 @@ mod tests {
     #[test]
     fn knock_packets_round_trip_and_reject_garbage() {
         assert_eq!(parse_knock(&knock_packet(47800)), Some(47800));
+        assert_eq!(
+            parse_knock_with_room(&knock_packet_for_room(47800, "A505")),
+            Some((47800, "A505".into()))
+        );
         assert_eq!(parse_knock(b"CLSRM-KNOCK1"), None);
         assert_eq!(parse_knock(b"SOMETHING-ELSE\x00\x01"), None);
         assert_eq!(knock_port(47800), Some(47820));
