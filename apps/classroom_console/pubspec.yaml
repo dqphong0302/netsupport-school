@@ -40,6 +40,7 @@ dependencies:
   screen_retriever: ^0.2.2
   desktop_drop: ^0.8.4
   archive: ^4.0.7
+  crypto: ^3.0.7
   path: ^1.9.1
   xterm: ^4.0.0
 
