@@ -7,9 +7,9 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of Classroom Student is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <Property Id="TEACHER_IP" Value="" Secure="yes" />
-    <Property Id="ROOM_NAME" Value="" Secure="yes" />
-    <Property Id="PAIRING_CODE" Value="" Secure="yes" />
+    <Property Id="TEACHER_IP" Secure="yes" />
+    <Property Id="ROOM_NAME" Secure="yes" />
+    <Property Id="PAIRING_CODE" Secure="yes" />
 
     <Icon Id="StudentIcon.ico" SourceFile="$(var.PackagingDir)\app_student.ico" />
     <Property Id="ARPPRODUCTICON" Value="StudentIcon.ico" />
