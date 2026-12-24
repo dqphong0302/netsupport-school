@@ -296,6 +296,8 @@ struct Tuning {
     activity: crate::activity::ActivityOptions,
     /// File sending speed per transfer, KiB/s.
     rate_kib_s: u32,
+    /// Concurrent Student file download slots (scaled by link speed, 2..=16).
+    file_slots: usize,
 }
 impl Default for Tuning {
     fn default() -> Self {
@@ -304,6 +306,7 @@ impl Default for Tuning {
             alert_cooldown: Duration::from_secs(30),
             activity: crate::activity::ActivityOptions::default(),
             rate_kib_s: 1000,
+            file_slots: 16,
         }
     }
 }
@@ -699,11 +702,17 @@ impl Hub {
     /// the Teacher applies Settings.
     pub fn set_tuning(&self, config: &classroom_config::Config) {
         let mut state = self.0.lock().unwrap();
+        let link_mbps = if config.network.send_pacing_mbps > 0 {
+            Some(config.network.send_pacing_mbps)
+        } else {
+            Some(1000)
+        };
         state.tuning = Tuning {
             power_grace: config.class.power_grace_seconds,
             alert_cooldown: Duration::from_secs(u64::from(config.activity.alert_cooldown_seconds)),
             activity: crate::activity::ActivityOptions::from_config(&config.activity),
             rate_kib_s: config.transfer.rate_kib_s,
+            file_slots: config.file_slots(link_mbps).max(2),
         };
     }
     /// The AI-website list used to highlight Students who visit those sites.
@@ -1918,9 +1927,10 @@ fn serve_file(
             j.packet.action == "update",
         )
     };
+    let max_slots = hub.tuning().file_slots.max(2);
     if slots
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
-            (v < 2).then_some(v + 1)
+            (v < max_slots).then_some(v + 1)
         })
         .is_err()
     {

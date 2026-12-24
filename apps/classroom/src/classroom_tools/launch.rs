@@ -144,6 +144,73 @@ fn open_website(url: &str) -> Result<()> {
     anyhow::ensure!(status.success(), "Default browser refused the website");
     Ok(())
 }
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowsLaunchKind {
+    DirectExe,
+    Msi,
+    Batch,
+    PowerShell,
+    ShellDocument,
+}
+
+#[cfg(any(windows, test))]
+fn classify_windows_file(path: &Path) -> WindowsLaunchKind {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("exe" | "com") => WindowsLaunchKind::DirectExe,
+        Some("msi") => WindowsLaunchKind::Msi,
+        Some("bat" | "cmd") => WindowsLaunchKind::Batch,
+        Some("ps1") => WindowsLaunchKind::PowerShell,
+        _ => WindowsLaunchKind::ShellDocument,
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn shell_open_file(path: &str, args: &str, folder: Option<&Path>) -> Result<()> {
+    use windows::{
+        core::{w, PCWSTR},
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+    let wide_path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    let wide_args: Vec<u16> = args.encode_utf16().chain(Some(0)).collect();
+    let wide_dir: Vec<u16> = folder
+        .map(|p| p.to_string_lossy().encode_utf16().chain(Some(0)).collect())
+        .unwrap_or_default();
+    let args_ptr = if args.is_empty() {
+        PCWSTR::null()
+    } else {
+        PCWSTR(wide_args.as_ptr())
+    };
+    let dir_ptr = if wide_dir.is_empty() {
+        PCWSTR::null()
+    } else {
+        PCWSTR(wide_dir.as_ptr())
+    };
+    // SAFETY: all UTF-16 buffers are NUL-terminated and live through ShellExecuteW.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(wide_path.as_ptr()),
+            args_ptr,
+            dir_ptr,
+            SW_SHOWNORMAL,
+        )
+    };
+    anyhow::ensure!(
+        result.0 as isize > 32,
+        "Windows could not open {path} (code {})",
+        result.0 as isize
+    );
+    Ok(())
+}
+
 #[cfg(windows)]
 fn has_separator(path: &str) -> bool {
     path.contains(['/', '\\'])
@@ -154,24 +221,61 @@ fn spawn(path: &str, args: &str) -> Result<()> {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
     let expanded = expand_env(path);
+    let expanded_args = expand_env(args);
     let target = Path::new(&expanded);
     let mut command;
     if target.is_file() {
-        command = Command::new(target);
-        if let Some(folder) = target.parent().filter(|p| p.is_dir()) {
-            command.current_dir(folder);
-        }
-        if !args.is_empty() {
-            command.raw_arg(expand_env(args));
+        match classify_windows_file(target) {
+            WindowsLaunchKind::DirectExe => {
+                command = Command::new(target);
+                if let Some(folder) = target.parent().filter(|p| p.is_dir()) {
+                    command.current_dir(folder);
+                }
+                if !expanded_args.is_empty() {
+                    command.raw_arg(&expanded_args);
+                }
+            }
+            WindowsLaunchKind::Msi => {
+                command = Command::new("msiexec.exe");
+                command.arg("/i").arg(target);
+                if !expanded_args.is_empty() {
+                    command.raw_arg(&expanded_args);
+                }
+            }
+            WindowsLaunchKind::Batch => {
+                command = Command::new("cmd.exe");
+                if let Some(folder) = target.parent().filter(|p| p.is_dir()) {
+                    command.current_dir(folder);
+                }
+                command.raw_arg(format!("/D /C \"\"{expanded}\" {expanded_args}\""));
+                command.creation_flags(NO_WINDOW);
+            }
+            WindowsLaunchKind::PowerShell => {
+                command = Command::new("powershell.exe");
+                if let Some(folder) = target.parent().filter(|p| p.is_dir()) {
+                    command.current_dir(folder);
+                }
+                command
+                    .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                    .arg(target);
+                if !expanded_args.is_empty() {
+                    command.raw_arg(&expanded_args);
+                }
+                command.creation_flags(NO_WINDOW);
+            }
+            WindowsLaunchKind::ShellDocument => {
+                return shell_open_file(
+                    &expanded,
+                    &expanded_args,
+                    target.parent().filter(|p| p.is_dir()),
+                );
+            }
         }
     } else if is_url(&expanded) || !has_separator(&expanded) {
         // Bare names (chrome, notepad, calc) and URLs resolve through the
         // shell, which also knows the registered "App Paths".
         command = Command::new("cmd");
-        command.raw_arg(format!(
-            "/D /C start \"\" \"{expanded}\" {}",
-            expand_env(args)
-        ));
+        command.raw_arg(format!("/D /C start \"\" \"{expanded}\" {expanded_args}"));
         command.creation_flags(NO_WINDOW);
     } else {
         anyhow::bail!("Program not found: {expanded}");
@@ -256,6 +360,30 @@ pub(super) fn run(p: ToolPacket, inbox: Arc<Inbox>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifies_windows_executables_scripts_msi_and_documents() {
+        assert_eq!(
+            classify_windows_file(Path::new(r"C:\Tools\app.EXE")),
+            WindowsLaunchKind::DirectExe
+        );
+        assert_eq!(
+            classify_windows_file(Path::new(r"C:\Temp\setup.msi")),
+            WindowsLaunchKind::Msi
+        );
+        assert_eq!(
+            classify_windows_file(Path::new(r"C:\Scripts\install.bat")),
+            WindowsLaunchKind::Batch
+        );
+        assert_eq!(
+            classify_windows_file(Path::new(r"C:\Scripts\deploy.ps1")),
+            WindowsLaunchKind::PowerShell
+        );
+        assert_eq!(
+            classify_windows_file(Path::new(r"C:\Docs\guide.pdf")),
+            WindowsLaunchKind::ShellDocument
+        );
+    }
 
     #[test]
     fn names_and_arguments_are_parsed() {
