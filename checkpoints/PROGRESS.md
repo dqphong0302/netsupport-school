@@ -6019,3 +6019,26 @@ before the first presentation frame.
 - Added `apps/classroom_console/lib/class/tech_console.dart` (`TechConsoleView`
   virtualized inventory list + multi-machine remote command dispatcher).
 - Verified: `tech_monitoring` Rust tests (3/3) + `tech_console_test.dart` pass.
+
+## 2026-12-24 — M7: Full Windows x64 MSVC build, WiX MSIs & test verification on phong-laptop
+
+- Provisioned `phong-laptop` (physical Windows 10 Pro x64, i5-1135G7, VS 18 MSVC,
+  Rust 1.101.0 `x86_64-pc-windows-msvc`, Flutter 3.50.4, WiX Toolset v7) and
+  verified the complete codebase end-to-end on real Windows x64:
+  - `cargo test --workspace` (Windows x64 MSVC): **100% pass** (0 failures across
+    all 16 workspace crates after fixing `classroom_store::open_shared` `Weak<Store>`
+    cleanup, Chrome 1601-epoch test constant, and 5 Windows temp-dir drops).
+  - `flutter test` on Windows x64: **197/197 pass** (`flutter analyze` clean).
+  - Paired Windows x64 Release bundle (`windows-full-20261224`):
+    `classroom_console.exe`, `ClassroomAgent.exe` (15.58 MB), `ClassroomStudent.exe`
+    (15.62 MB), `ClassroomGuardService.exe` (4.05 MB), and fresh bundled
+    `student-windows-x64.zip` (7.08 MB).
+  - WiX MSI installers built cleanly on `phong-laptop`:
+    `ClassroomStudent-x64.msi` (8.02 MB) and `ClassroomTeacher-x64.msi` (41.64 MB).
+  - Runtime smoke tests passed for `Classroom.exe`, `ClassroomStudent.exe`,
+    `ClassroomGuardService.exe`, and `transport_probe.exe`.
+- Restored `phong-laptop` to `cool` thermal profile.
+- Hardware-only items that still require physical lab access remain honestly
+  documented: 40–200 PC wired switch measurement (`docs/06`, `docs/43`),
+  physical Windows 7 x64 boot check, code-signing certificate, and written
+  open-source license confirmation from co-author Mai Van Manh.
